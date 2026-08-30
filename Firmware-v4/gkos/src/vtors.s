@@ -183,7 +183,7 @@ _vtor_tbl_entry _lower32_serror
 
 # early identify a spurious irq (1023) or task switch irq (8 or 30)
     ldr x1, =GIC_INTERFACE_BASE         // GIC_INTERFACE_BASE
-    ldr w0, [x1, #0x20]                 // non-secure IAR alias
+    ldr w0, [x1, #0x0c]                 // non-secure IAR alias
     dmb ish
     and w2, w0, #1023
 
@@ -214,7 +214,7 @@ _vtor_tbl_entry _lower32_serror
 
 2:
     # EOI
-    str w0, [x1, #0x24]
+    str w0, [x1, #0x10]
     dmb st
 
     b TaskSwitch

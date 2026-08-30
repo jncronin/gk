@@ -74,7 +74,7 @@ void init_gic()
     *(volatile uint32_t *)(GIC_DISTRIBUTOR_BASE + 0) = 0x3;     // CTLR
 
     /* Now set up the current core to handle interrupts, route group 0 to FIQ */
-    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0) = 0x3 | (1UL << 3);       // CTLR, FIQEN
+    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0) = 0x3 | (1UL << 3) | (1UL << 2);       // CTLR, FIQEN, ACKCTL
     *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0x4) = 0xf8;    // priority mask - lowest value i.e. pass all
 
     /* Within the core, enable interrupts.

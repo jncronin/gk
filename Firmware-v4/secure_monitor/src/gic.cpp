@@ -36,8 +36,8 @@ void gic_enable_ap()
     *(volatile uint32_t *)(GIC_DISTRIBUTOR_BASE + 0x080) = 0xffff00ffUL;
 
     /* Now set up the current core to handle interrupts, route group 0 to FIQ */
-    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0) = 0x3 | (1UL << 3);       // CTLR, FIQEN
-    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0x4) = 0x80;    // priority mask - half-way value
+    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0) = 0x3 | (1UL << 3) | (1UL << 2);       // CTLR, FIQEN, ACKCTL
+    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0x4) = 0xf8;    // priority mask - lwoest value
 
     /* Within the core, enable interrupts.
         Route FIQ to EL3, keep IRQ at own level

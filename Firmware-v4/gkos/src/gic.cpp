@@ -54,7 +54,7 @@ void gic_irq_handler(uint32_t iar, exception_regs *regs, uint64_t elr_el1)
     }
 
     // EOI
-    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0x24) = iar;
+    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0x10) = iar;
     __asm__ volatile("dmb st\n" ::: "memory");
 
     if(do_switch)
