@@ -459,8 +459,11 @@ struct recv_packet
     uint16_t from_port;
 };
 
-class Socket
+class Socket : public std::enable_shared_from_this<Socket>
 {
+    protected:
+        Socket() = default;
+
     public:
         Spinlock sl;
 
@@ -493,9 +496,9 @@ class Socket
 class IP4Socket : public Socket
 {
     protected:
+        IP4Socket(bool _is_dgram) : is_dgram(_is_dgram) {}
 
     public:
-        IP4Socket(bool _is_dgram) : is_dgram(_is_dgram) {}
         
         IP4Addr bound_addr = IP4Addr(0U);
         uint16_t port = 0;
@@ -550,9 +553,10 @@ class TCPSocket : public IP4Socket
         std::map<size_t, tcp_sent_packet> sent_packets;
 
         friend void net_tcp_handle_timeouts();
+        TCPSocket() : IP4Socket(false) {}
 
     public:
-        TCPSocket() : IP4Socket(false) {}
+        static std::shared_ptr<TCPSocket> MakeSocket();
 
         enum tcp_socket_state_t
         {
@@ -605,8 +609,11 @@ class TCPSocket : public IP4Socket
 class net_msg;
 class UDPSocket : public IP4Socket
 {
-    public:
+    protected:
         UDPSocket() : IP4Socket(true) {}
+
+    public:
+        static std::shared_ptr<UDPSocket> MakeSocket();
 
         int BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno);
         int RecvFromAsync(void *buf, size_t len, int flags,

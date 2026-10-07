@@ -197,9 +197,10 @@ int net_dhcpc_begin_for_iface(NetInterface *iface)
             klog("dhcpc: new request\n");
         }
         // store that we've made a request
+        auto sck = UDPSocket::MakeSocket();
         dhcpc_request dr;
         dr.iface = iface;
-        dr.sck = new UDPSocket();
+        dr.sck = sck.get();
         if(!dr.sck)
         {
             klog("dhcpc: couldn't create new socket\n");

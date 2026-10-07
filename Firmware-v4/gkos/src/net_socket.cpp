@@ -98,7 +98,7 @@ int syscall_socket(int domain, int type, int protocol, int *_errno)
         }
     }
 
-    Socket *sck = nullptr;
+    std::shared_ptr<Socket> sck = nullptr;
 
     switch(domain)
     {
@@ -110,7 +110,7 @@ int syscall_socket(int domain, int type, int protocol, int *_errno)
                     {
                         case SOCK_STREAM:
                             {
-                                auto tcpsck = new TCPSocket();
+                                auto tcpsck = TCPSocket::MakeSocket();
                                 if(!tcpsck)
                                 {
                                     klog("socket: couldn't create new TCPSocket\n");
@@ -134,7 +134,7 @@ int syscall_socket(int domain, int type, int protocol, int *_errno)
                     {
                         case SOCK_DGRAM:
                             {
-                                auto udpsck = new UDPSocket();
+                                auto udpsck = UDPSocket::MakeSocket();
                                 if(!udpsck)
                                 {
                                     klog("socket: couldn't create UDPSocket\n");
@@ -195,7 +195,6 @@ int syscall_socket(int domain, int type, int protocol, int *_errno)
 
         if(fildes == -1)
         {
-            delete sck;
             *_errno = EMFILE;
             return -1;
         }
@@ -218,7 +217,7 @@ int socket(int domain, int type, int protocol)
 }
 
 // TODO: have this return a shared_ptr and use ThreadDeletionPreventionGuards in the syscall
-Socket *fildes_to_sck(int fildes)
+std::shared_ptr<Socket> fildes_to_sck(int fildes)
 {
     auto p = GetCurrentProcessForCore();
     {

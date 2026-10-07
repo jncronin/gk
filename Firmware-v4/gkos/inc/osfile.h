@@ -143,9 +143,9 @@ class SocketFile : public File
         int Close(int *_errno);
         int Close2(int *_errno);
 
-        SocketFile(Socket *sck);
+        SocketFile(std::shared_ptr<Socket> sck);
 
-        Socket *sck;
+        std::shared_ptr<Socket> sck;
 };
 
 class Process;

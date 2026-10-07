@@ -15,9 +15,9 @@
 #define FLAG_ECE    0x40
 #define FLAG_CWR    0x80
 
-SRAM4_DATA static std::unordered_map<sockaddr_in, TCPSocket *> bound_tcp_sockets;
-SRAM4_DATA static std::unordered_map<sockaddr_in, TCPSocket *> listening_sockets;
-SRAM4_DATA static std::unordered_map<sockaddr_pair, TCPSocket *> connected_sockets;
+SRAM4_DATA static std::unordered_map<sockaddr_in, std::weak_ptr<TCPSocket>> bound_tcp_sockets;
+SRAM4_DATA static std::unordered_map<sockaddr_in, std::weak_ptr<TCPSocket>> listening_sockets;
+SRAM4_DATA static std::unordered_map<sockaddr_pair, std::weak_ptr<TCPSocket>> connected_sockets;
 SRAM4_DATA static Spinlock s_tcp;
 
 NET_DATA static char tcp_opts[] = {
@@ -62,7 +62,7 @@ int net_handle_tcp_packet(const IP4Packet &pkt)
     pkt.contents->AdjustStart(hlen);
 
     // find a listening or connected socket
-    TCPSocket *sck = nullptr;
+    std::shared_ptr<TCPSocket> sck = nullptr;
 
     {
         CriticalGuard cg(s_tcp);
@@ -77,7 +77,7 @@ int net_handle_tcp_packet(const IP4Packet &pkt)
             }
             if(fval != connected_sockets.end())
             {
-                sck = fval->second;
+                sck = fval->second.lock();
             }
         }
         if(!sck)
@@ -92,7 +92,7 @@ int net_handle_tcp_packet(const IP4Packet &pkt)
             }
             if(fval != listening_sockets.end())
             {
-                sck = fval->second;
+                sck = fval->second.lock();
             }
             else if(flags & FLAG_SYN)
             {
@@ -172,7 +172,7 @@ int TCPSocket::handle_closed(bool orderly)
         auto iter = connected_sockets.begin();
         while(iter != connected_sockets.end())
         {
-            if(iter->second == this)
+            if(iter->second.lock().get() == this)
             {
                 iter = connected_sockets.erase(iter);
             }
@@ -438,7 +438,7 @@ int TCPSocket::CloseAsync(int *_errno)
         auto iter = listening_sockets.begin();
         while(iter != listening_sockets.end())
         {
-            if(iter->second == this)
+            if(iter->second.lock().get() == this)
             {
                 iter = listening_sockets.erase(iter);
             }
@@ -456,7 +456,7 @@ int TCPSocket::CloseAsync(int *_errno)
         auto iter = bound_tcp_sockets.begin();
         while(iter != bound_tcp_sockets.end())
         {
-            if(iter->second == this)
+            if(iter->second.lock().get() == this)
             {
                 iter = bound_tcp_sockets.erase(iter);
             }
@@ -517,7 +517,7 @@ int TCPSocket::BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno)
             ntohs(saddr.sin_port), p ? p->name.c_str() : "UNKNOWN PROCESS");
 
         state = Closed;
-        bound_tcp_sockets[saddr] = this;
+        bound_tcp_sockets[saddr] = std::static_pointer_cast<TCPSocket>(shared_from_this());
         bound_addr = saddr.sin_addr.s_addr;
 
         return 0;
@@ -546,7 +546,7 @@ int TCPSocket::ListenAsync(int backlog, int *_errno)
     
     {
         CriticalGuard cg(s_tcp);
-        listening_sockets[saddr] = this;
+        listening_sockets[saddr] = std::static_pointer_cast<TCPSocket>(shared_from_this());
     }
 
     return NET_OK;
@@ -559,13 +559,12 @@ int TCPSocket::PairConnectAccept(const pending_accept_req &req,
     // We have the spinlock in either case
     int __errno;
     int ret;
-    TCPSocket *nsck;
     auto p = ProcessList.Get(t->p).v;
     sockaddr_pair sp;
     int fildes;
 
     // Create new socket
-    nsck = new TCPSocket();
+    auto nsck = TCPSocket::MakeSocket();
     if(!nsck)
     {
         __errno = ENOMEM;
@@ -950,11 +949,13 @@ void net_tcp_handle_timeouts()
 
     for(auto &cs : connected_sockets)
     {
-        if(cs.second->state != TCPSocket::Established)
+        auto sck = cs.second.lock();
+        if(!sck)
             continue;
         
-        auto sck = cs.second;
-
+        if(sck->state != TCPSocket::Established)
+            continue;
+        
         CriticalGuard cg2(sck->sl);
         
         auto iter = sck->sent_packets.begin();
@@ -989,4 +990,9 @@ void net_tcp_handle_timeouts()
             iter++;
         }
     }
+}
+
+std::shared_ptr<TCPSocket> TCPSocket::MakeSocket()
+{
+    return std::shared_ptr<TCPSocket>(new TCPSocket());
 }

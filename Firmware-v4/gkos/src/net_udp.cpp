@@ -341,3 +341,8 @@ bool can_rebind(const UDPSocket &cur_bound, const UDPSocket &new_bind)
         return false;
     }
 }
+
+std::shared_ptr<UDPSocket> UDPSocket::MakeSocket()
+{
+    return std::shared_ptr<UDPSocket>(new UDPSocket());
+}

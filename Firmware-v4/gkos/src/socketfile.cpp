@@ -2,7 +2,7 @@
 #include <errno.h>
 #include "osnet.h"
 
-SocketFile::SocketFile(Socket *_sck)
+SocketFile::SocketFile(std::shared_ptr<Socket> _sck)
 {
     sck = _sck;
     type = FileType::FT_Socket;
@@ -35,7 +35,6 @@ int SocketFile::Close2(int *_errno)
     // delete underlying socket structure
     if(sck)
     {
-        delete sck;
         sck = nullptr;
     }
     return 0;
