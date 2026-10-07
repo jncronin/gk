@@ -5,10 +5,39 @@
 
 extern Spinlock s_rtt;
 
-SRAM4_DATA static std::unordered_map<sockaddr_in, UDPSocket *> bound_udp_sockets;
+SRAM4_DATA static std::unordered_map<sockaddr_in, std::weak_ptr<UDPSocket>> bound_udp_sockets;
 SRAM4_DATA static Spinlock s_udp;
+static std::shared_ptr<UDPSocket> udp_is_bound(const sockaddr_in &addr, bool check_inaddr_any = true);
 
 static bool can_rebind(const UDPSocket &cur_bound, const UDPSocket &new_bind);
+
+std::shared_ptr<UDPSocket> udp_is_bound(const sockaddr_in &addr, bool check_inaddr_any)
+{
+    CriticalGuard cg(s_udp);
+
+    /* Check for actual address first */
+    auto fval = bound_udp_sockets.find(addr);
+    if(fval != bound_udp_sockets.end())
+    {
+        auto ret = fval->second.lock();
+        if(!ret)
+        {
+            // clean-up stale sockets
+            bound_udp_sockets.erase(fval);
+        }
+        else
+        {
+            return ret;
+        }
+    }
+
+    if(!check_inaddr_any)
+        return nullptr;
+    
+    auto addr_any = addr;
+    addr_any.sin_addr.s_addr = 0UL;
+    return udp_is_bound(addr_any, false);
+}
 
 int net_handle_udp_packet(const IP4Packet &pkt)
 {
@@ -36,33 +65,10 @@ int net_handle_udp_packet(const IP4Packet &pkt)
     saddr.sin_addr.s_addr = pkt.dest;
     saddr.sin_port = dest_port;
 
-    UDPSocket *sck = nullptr;
-
+    auto sck = udp_is_bound(saddr);
+    if(!sck)
     {
-        CriticalGuard cg(s_udp);
-        auto fval = bound_udp_sockets.find(saddr);
-        if(fval == bound_udp_sockets.end())
-        {
-            // try with matching IPADDR_ANY
-            saddr.sin_addr.s_addr = 0UL;
-            fval = bound_udp_sockets.find(saddr);
-            if(fval == bound_udp_sockets.end())
-            {
-                return NET_NOTUS;
-            }
-            else
-            {
-                sck = fval->second;
-            }
-        }
-        else
-        {
-            sck = fval->second;
-        }
-        if(!sck)
-        {
-            return NET_NOTUS;
-        }
+        return NET_NOTUS;
     }
 
     return sck->HandlePacket(pkt.contents, pkt.src, src_port);
@@ -85,40 +91,18 @@ int UDPSocket::BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno)
         return -1;
     }
 
+    auto already_bound_sck = udp_is_bound(saddr);
+    if(already_bound_sck && !can_rebind(*already_bound_sck, *this))
     {
-        CriticalGuard cg(s_udp);
-
-        // first check the IPADDR_ANY address is not bound for this port
-        if(saddr.sin_addr.s_addr)
-        {
-            sockaddr_in any_addr = saddr;
-            any_addr.sin_addr.s_addr = 0;
-            auto any_iter = bound_udp_sockets.find(any_addr);
-            if(any_iter != bound_udp_sockets.end())
-            {
-                if(!can_rebind(*any_iter->second, *this))
-                {
-                    *_errno = EADDRINUSE;
-                    return -1;
-                }
-            }
-        }
-        auto iter = bound_udp_sockets.find(saddr);
-        if(iter != bound_udp_sockets.end())
-        {
-            // already bound
-            if(!can_rebind(*iter->second, *this))
-            {
-                *_errno = EADDRINUSE;
-                return -1;
-            }
-        }
-
-        bound_udp_sockets[saddr] = this;
-        bound_addr = saddr.sin_addr.s_addr;
-
-        return 0;
+        *_errno = EADDRINUSE;
+        port = 0;
+        return -1;
     }
+
+    bound_udp_sockets[saddr] = std::static_pointer_cast<UDPSocket>(shared_from_this());
+    bound_addr = saddr.sin_addr.s_addr;
+
+    return 0;
 }
 
 int UDPSocket::HandlePacket(pbuf_t buf, uint32_t src_addr, uint16_t src_port)
@@ -231,23 +215,17 @@ bool UDPSocket::SendToInt(const net_msg &m)
         // now find a free port
         for(auto test_port = 1024u; test_port < 65000u; test_port++)
         {
-            CriticalGuard cg2(s_udp);
-            sockaddr_in test_addr_any, test_addr;
-            test_addr_any.sin_family = AF_INET;
-            test_addr_any.sin_addr.s_addr = 0;
-            test_addr_any.sin_port = htons(test_port);
+            sockaddr_in test_addr;
 
             test_addr.sin_family = AF_INET;
             test_addr.sin_addr.s_addr = bound_addr;
             test_addr.sin_port = htons(test_port);
 
-            if(bound_udp_sockets.find(test_addr_any) ==
-                bound_udp_sockets.end() &&
-                bound_udp_sockets.find(test_addr) ==
-                bound_udp_sockets.end())
+            auto csck = udp_is_bound(test_addr);
+            if(!csck || can_rebind(*csck, *this))
             {
                 // found an appropriate port
-                bound_udp_sockets[test_addr] = this;
+                bound_udp_sockets[test_addr] = std::static_pointer_cast<UDPSocket>(shared_from_this());
                 port = test_addr.sin_port;
                 break;
             }
@@ -256,6 +234,7 @@ bool UDPSocket::SendToInt(const net_msg &m)
         if(!port)
         {
             klog("net: udp: sendto: socket not bound and free port not found\n");
+            bound_addr = 0U;
             return false;
         }
         klog("net: udp: sendto: socket not bound - binding to %s:%u\n",
