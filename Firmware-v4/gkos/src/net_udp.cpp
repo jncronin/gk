@@ -8,13 +8,18 @@ extern Spinlock s_rtt;
 SRAM4_DATA static std::unordered_map<sockaddr_in, std::weak_ptr<UDPSocket>> bound_udp_sockets;
 SRAM4_DATA static Spinlock s_udp;
 static std::shared_ptr<UDPSocket> udp_is_bound(const sockaddr_in &addr, bool check_inaddr_any = true);
+static std::shared_ptr<UDPSocket> _udp_is_bound(const sockaddr_in &addr, bool check_inaddr_any = true);
 
 static bool can_rebind(const UDPSocket &cur_bound, const UDPSocket &new_bind);
 
 std::shared_ptr<UDPSocket> udp_is_bound(const sockaddr_in &addr, bool check_inaddr_any)
 {
     CriticalGuard cg(s_udp);
+    return _udp_is_bound(addr, check_inaddr_any);
+}
 
+std::shared_ptr<UDPSocket> _udp_is_bound(const sockaddr_in &addr, bool check_inaddr_any)
+{
     /* Check for actual address first */
     auto fval = bound_udp_sockets.find(addr);
     if(fval != bound_udp_sockets.end())
@@ -36,7 +41,7 @@ std::shared_ptr<UDPSocket> udp_is_bound(const sockaddr_in &addr, bool check_inad
     
     auto addr_any = addr;
     addr_any.sin_addr.s_addr = 0UL;
-    return udp_is_bound(addr_any, false);
+    return _udp_is_bound(addr_any, false);
 }
 
 int net_handle_udp_packet(const IP4Packet &pkt)
