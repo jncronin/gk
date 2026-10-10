@@ -50,6 +50,7 @@ int WifiNetInterface::IdleTask()
         (!kernel_time_is_valid(last_scan_time) || (clock_cur() >= last_scan_time + kernel_time_from_ms(5000))))
     {
         // run a scan
+        klog("net: wifi: run scan\n");
         last_scan_time = clock_cur();
         scan_in_progress = true;
         DoScan();
@@ -58,6 +59,7 @@ int WifiNetInterface::IdleTask()
     if(active && !connected && scan_in_progress)
     {
         // timeout scans
+        klog("net: wifi: timeout scan\n");
         if(kernel_time_is_valid(last_scan_time) &&
             (clock_cur() >= last_scan_time + kernel_time_from_ms(5000)))
         {
@@ -69,6 +71,7 @@ int WifiNetInterface::IdleTask()
 
     if(active && !connected && !scan_in_progress && !connecting)
     {
+        klog("net: wifi: begin connect\n");
         connecting = true;
         try_connect_one = false;
         try_connect_networks.clear();
@@ -130,6 +133,7 @@ int WifiNetInterface::IdleTask()
     if(active && !connected && connecting)
     {
         // try and connect
+        klog("net: wifi: begin connect attempt\n");
         if(!kernel_time_is_valid(last_try_connect_time) ||
             !try_connect_one ||
             clock_cur() >= last_try_connect_time + kernel_time_from_ms(500))
@@ -142,12 +146,15 @@ int WifiNetInterface::IdleTask()
             else
             {
                 const auto &try_network = try_connect_networks[cur_try_connect_network];
+                klog("net: wifi: connect %zu (%s)\n", cur_try_connect_network,
+                    try_network.ssid.c_str());
                 cur_try_connect_network++;
                 last_try_connect_time = clock_cur();
                 try_connect_one = true;
 
                 if(Connect(try_network) == NET_TRYAGAIN)
                 {
+                    klog("net: wifi: connect reports try again\n");
                     try_connect_one = false;
                     cur_try_connect_network--;
                 }
