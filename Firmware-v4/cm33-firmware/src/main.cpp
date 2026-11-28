@@ -13,8 +13,10 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
+#include "semphr.h"
 
 #include "ctp.h"
+#include "oled.h"
 
 #include "interface/cm33_data.h"
 
@@ -30,10 +32,13 @@ const uint32_t rb_size = 256;
 __attribute__((section(".sram2"))) volatile uint32_t rb[rb_size];
 
 uint32_t adc_vals[5];
+uint16_t extadc_vals[8];
 int lsm_ret = 0;
 unsigned int ioexp_keystate = 0xffffffffU;  // default is all non-pressed
+int ioexp_fail = 0;     // count of number of times ioexp could not be read.  Stop trying if > 16 in a row.
 
 volatile bool ticked = false;
+static bool use_extadc = false;
 static void tick();
 
 static float mouse_dx = 0.0f;
@@ -45,6 +50,7 @@ static const int mouse_freq = 25;
 static const int mouse_ticks = tick_freq / mouse_freq;
 
 TaskHandle_t task_readsensors = nullptr;
+SemaphoreHandle_t m_i2c1 = nullptr;
 
 void send_message(uint32_t msg);
 
@@ -395,6 +401,10 @@ int main()
     NVIC_EnableIRQ(TIM6_IRQn);
     __enable_irq();
 
+    init_oled();
+
+    m_i2c1 = xSemaphoreCreateMutex();
+
     xTaskCreate(readsensors_task, "sensors", 2048, nullptr, configMAX_PRIORITIES - 1,
         &task_readsensors);
 
@@ -418,6 +428,8 @@ void readsensors_task(void *)
 {
     while(true)
     {
+        init_extadc();
+
         if(ulTaskNotifyTake(pdTRUE, portMAX_DELAY))
         {
             tick();
@@ -487,6 +499,19 @@ static int16_t joy_scale(uint32_t input, bool invert)
     i_input -= 8192;
     if(invert) i_input = -i_input;
     i_input *= 4;
+
+    if(i_input < -32768) i_input = -32768;
+    if(i_input > 32767) i_input = 32767;
+
+    return (int16_t)i_input;
+}
+
+static int16_t extadc_joy_scale(uint32_t input, bool invert)
+{
+    // extadc provides 0-65535 16-bit already
+    int32_t i_input = (int32_t)input;
+    i_input -= 32768;
+    if(invert) i_input = -i_input;
 
     if(i_input < -32768) i_input = -32768;
     if(i_input > 32767) i_input = 32767;
@@ -609,12 +634,26 @@ static void joystick_tick()
 
         Add dead zone in the middle of 8k (after scaling and calibration), then pass through a debouncer for digital inputs */
     
-    d.joy_a_raw.x = joy_scale(adc_vals[0] & 0x3fffU, false);
-    d.joy_a_raw.y = joy_scale(adc_vals[1] & 0x3fffU, true);
-    d.joy_b_raw.x = joy_scale(adc_vals[3] & 0x3fffU, false);
-    d.joy_b_raw.y = joy_scale(adc_vals[2] & 0x3fffU, false);
+    if(use_extadc)
+    {
+        d.joy_a_raw.x = extadc_joy_scale(extadc_vals[2], false);
+        d.joy_a_raw.y = extadc_joy_scale(extadc_vals[3], true);
+        d.joy_b_raw.x = extadc_joy_scale(extadc_vals[5], false);
+        d.joy_b_raw.y = extadc_joy_scale(extadc_vals[4], false);
+        d.trig_raw.x = extadc_joy_scale(extadc_vals[0], false);
+        d.trig_raw.y = extadc_joy_scale(extadc_vals[1], false);
+    }
+    else
+    {
+        d.joy_a_raw.x = joy_scale(adc_vals[0] & 0x3fffu, false);
+        d.joy_a_raw.y = joy_scale(adc_vals[1] & 0x3fffu, true);
+        d.joy_b_raw.x = joy_scale(adc_vals[3] & 0x3fffu, false);
+        d.joy_b_raw.y = joy_scale(adc_vals[2] & 0x3fffu, false);
+        d.trig_raw.x = 0;
+        d.trig_raw.y = 0;
+    }
     d.throttle_raw.x = 8192;
-    d.throttle_raw.y = joy_scale(adc_vals[4] & 0x3fffU, false);
+    d.throttle_raw.y = joy_scale(adc_vals[4] & 0x3fffu, false);
 
     joy_apply_calibration(&d.joy_a_raw, &d.joy_a, &dk.joy_a_calib, true);
     joy_apply_calibration(&d.joy_b_raw, &d.joy_b, &dk.joy_b_calib, true);
@@ -738,6 +777,12 @@ static void tick()
                     dk.sr = dk.sr | CM33_DK_SR_TILT_STICK_4WAY;
                 }
                 break;
+            case CM33_DK_CMD_OLED_ENABLE:
+                oled_enable(1);
+                break;
+            case CM33_DK_CMD_OLED_DISABLE:
+                oled_enable(0);
+                break;
         }
 
         if(dk.cr >= CM33_DK_CMD_THROTTLE_STICK_DETENT &&
@@ -754,14 +799,34 @@ static void tick()
 
     uint8_t ioexp_vals[2];
     auto &i2c1 = i2c(1);
-    if(i2c1.RegisterRead(0x20, (uint8_t)0, ioexp_vals, 2) == 2)
+    xSemaphoreTake(m_i2c1, portMAX_DELAY);
+    if(ioexp_fail < 16)
     {
-        // catch debug version with no buttons
-        if(ioexp_vals[0] || (ioexp_vals[1] & 0x7f))
+        if(i2c1.RegisterRead(0x20, (uint8_t)0, ioexp_vals, 2) == 2)
         {
-            ioexp_keystate = (unsigned int)ioexp_vals[0] |
-                (((unsigned int)ioexp_vals[1]) << 8);
+            // catch debug version with no buttons
+            if(ioexp_vals[0] || (ioexp_vals[1] & 0x7f))
+            {
+                ioexp_keystate = (unsigned int)ioexp_vals[0] |
+                    (((unsigned int)ioexp_vals[1]) << 8);
+            }
+            if(ioexp_fail)
+                ioexp_fail = 0;
         }
+        else
+        {
+            ioexp_fail++;
+        }
+    }
+    xSemaphoreGive(m_i2c1);
+
+    use_extadc = extadc_poll() == 0;
+    {
+        UninterruptibleGuard ug;
+        if(use_extadc)
+            dk.sr |= CM33_DK_SR_ANALOG_TRIGGERS;
+        else
+            dk.sr &= ~CM33_DK_SR_ANALOG_TRIGGERS;
     }
 
     uint32_t sr;
