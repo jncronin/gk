@@ -35,6 +35,7 @@
 
 int FileEvent::Signal(bool high)
 {
+    klog("event: signal %u: %d\n", evtype, high ? 1 : 0);
     CriticalGuard cg(sl);
     if(!high)
     {
@@ -149,8 +150,8 @@ int EventWaiter::Wait(kernel_time tout, PEventWaiterResult res)
         for(auto ewf : evs)
         {
             auto fev = f->GetEvent(ewf.ev_type);
-            bool cur_signalled = fev ? fev->Wait(std::static_pointer_cast<EventWaiter>(shared_from_this()),
-                    f, ewf.opaque_user_data, ewf.is_level) :
+            bool cur_signalled = fev ? (fev->Wait(std::static_pointer_cast<EventWaiter>(shared_from_this()),
+                    f, ewf.opaque_user_data, ewf.is_level) == 0) :
                     f->GetDefaultEventResp(ewf.ev_type);
             if(cur_signalled)
             {
@@ -486,6 +487,7 @@ int syscall_poll(struct pollfd *fds, nfds_t nfds, const struct timespec *tout, i
             }
         }
     }
+    cg.unlock();
 
     auto epr = std::make_shared<EventWaiterResult>();
     if(!epr)
@@ -495,6 +497,7 @@ int syscall_poll(struct pollfd *fds, nfds_t nfds, const struct timespec *tout, i
     }
 
     auto ktout = tout ? (clock_cur() + *tout) : kernel_time_invalid();
+    klog("poll: begin wait\n");
     while(true)
     {
         ew->Wait(ktout, epr);
@@ -524,6 +527,11 @@ int syscall_poll(struct pollfd *fds, nfds_t nfds, const struct timespec *tout, i
         }
         if(fds[i].revents)
             nres++;
+    }
+    klog("poll: end wait.  nres: %d\n", nres);
+    for(nfds_t i = 0; i < nfds; i++)
+    {
+        klog("poll: %zu: %d = %u\n", i, fds[i].fd, fds[i].revents);
     }
 
     return nres;

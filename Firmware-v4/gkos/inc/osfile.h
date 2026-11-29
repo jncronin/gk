@@ -61,7 +61,7 @@ class FileEvent
         Spinlock sl;
         std::set<WaiterResp> waiting_objects;
         unsigned int evtype;
-        bool level;
+        bool level = false;
 };
 
 class File
