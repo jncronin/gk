@@ -54,7 +54,7 @@ void NetInterface::RunTaskLoop()
     while(true)
     {
         netiface_msg msg;
-        if(events.Pop(&msg, clock_cur() + kernel_time_from_ms(200)))
+        if(events.Pop(&msg, kernel_time_from_ms(200)))
         {
             switch(msg.msg_type)
             {
