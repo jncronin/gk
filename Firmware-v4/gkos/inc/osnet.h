@@ -13,6 +13,7 @@
 #include "_netinet_in.h"
 #include "osqueue.h"
 #include "osnet_onconnect.h"
+#include "osfile.h"
 
 //#include <driver/include/m2m_types.h>
 
@@ -466,6 +467,11 @@ class Socket : public std::enable_shared_from_this<Socket>
 
     public:
         Spinlock sl;
+
+        FileEvent ev_in = FileEvent(POLLIN);
+        FileEvent ev_out = FileEvent(POLLOUT);
+        FileEvent ev_hup = FileEvent(POLLHUP);
+        FileEvent ev_err = FileEvent(POLLERR);
 
         RingBuffer<recv_packet, 64> recv_packets;
         

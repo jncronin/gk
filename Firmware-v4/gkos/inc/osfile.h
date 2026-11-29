@@ -8,7 +8,11 @@
 //#include "ff.h"
 #include "_sys_dirent.h"
 #include <vector>
+#include <set>
+#include "osspinlock.h"
 #include "osmutex.h"
+#include "_gk_poll.h"
+#include "eventwaiter.h"
 
 enum FileType
 {
@@ -23,7 +27,41 @@ enum FileType
     FT_Fence,
     FT_DMABuf,
     FT_ImageFile,
-    FT_ClosedImageFile
+    FT_ClosedImageFile,
+    FT_EventWaiter
+};
+
+class File;
+
+using PFileEventWaiter = std::shared_ptr<EventWaiter>;
+using WPFileEventWaiter = std::weak_ptr<EventWaiter>;
+
+class FileEvent
+{
+    public:
+        int Wait(PFileEventWaiter w,
+            PFile f,
+            uint64_t opaque_user_data,
+            bool level = false);
+        int Signal(bool high = true);
+        unsigned int Type() const;
+
+        FileEvent(unsigned int type) : evtype(type) {};
+
+    protected:
+        struct WaiterResp
+        {
+            WPFileEventWaiter w;
+            WPFile f;
+            uint64_t opaque_user_data;
+
+            bool operator<(const WaiterResp &) const;
+        };
+
+        Spinlock sl;
+        std::set<WaiterResp> waiting_objects;
+        unsigned int evtype;
+        bool level;
 };
 
 class File
@@ -33,6 +71,9 @@ class File
 
     public:
         Mutex m;
+
+        virtual FileEvent *GetEvent(unsigned int evtype);           /* Return a FileEvent object we can wait on for a result */
+        virtual bool GetDefaultEventResp(unsigned int evtype);      /* Return the default event level for an file which always returns the same */
         
         virtual ssize_t Write(const char *buf, size_t count, int *_errno);
         virtual ssize_t Read(char *buf, size_t count, int *_errno);
@@ -129,9 +170,13 @@ class FatfsFile : public File
 class Socket;       // defined in osnet
 class SocketFile : public File
 {
+    protected:
+
     public:
         ssize_t Write(const char *buf, size_t count, int *_errno);
         ssize_t Read(char *buf, size_t count, int *_errno);
+
+        FileEvent *GetEvent(unsigned int evtype);
 
         //int Fstat(struct stat *buf, int *_errno);
         //off_t Lseek(off_t offset, int whence, int *_errno);
@@ -164,6 +209,15 @@ class DMABufFile : public File
         ~DMABufFile();
         PMemBlock GetMem() const;
         size_t Flen(int *_errno);
+};
+
+/* Represents an object which waits on potentially multiple events */
+class EventWaiterFile : public File
+{
+    public:
+        EventWaiterFile();
+
+        std::shared_ptr<EventWaiter> ew;
 };
 
 #endif

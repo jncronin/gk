@@ -278,6 +278,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                         {
                             return NET_NOMEM;
                         }
+                        ev_in.Signal();
                         return NET_OK;
                     }
                 }
@@ -310,6 +311,11 @@ int TCPSocket::HandlePacket(pbuf_t buf,
 
                             HandleWaitingReads();
                             ret = NET_KEEPPACKET;
+
+                            if(!recv_packets.empty())
+                            {
+                                ev_in.Signal();
+                            }
                         }
                     }
 
@@ -337,6 +343,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
             if(flags & FLAG_RST)
             {
                 // peer has given up, close socket
+                ev_err.Signal();
                 handle_rst();
             }
             if(flags & FLAG_FIN)
@@ -349,6 +356,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                 state = tcp_socket_state_t::LastAck;
                 n_data_sent++;
                 ms_fin_sent = clock_cur_ms();
+                ev_hup.Signal();
             }
             break;
 
@@ -581,6 +589,7 @@ int TCPSocket::PairConnectAccept(const pending_accept_req &req,
     nsck->state = Established;
     nsck->peer_addr = req.from.sin_addr.s_addr;
     nsck->peer_port = req.from.sin_port;
+    nsck->ev_out.Signal();
 
     // Register with fildes
     {
@@ -720,7 +729,10 @@ int TCPSocket::AcceptAsync(sockaddr *sockaddr, socklen_t *addrlen, int *_errno)
         pending_accept_req par;
         if(pending_accept_queue.Read(&par))
         {
-            return PairConnectAccept(std::move(par), GetCurrentThreadForCore(), _errno, false);
+            auto ret = PairConnectAccept(std::move(par), GetCurrentThreadForCore(), _errno, false);
+            if(pending_accept_queue.empty())
+                ev_in.Signal(false);
+            return ret;
         }
         else
         {

@@ -1267,6 +1267,37 @@ void SyscallHandler(syscall_no sno, void *r1, void *r2, void *r3, uintptr_t lr, 
             }
             break;
 
+        case __syscall_epoll_create:
+            {
+                *reinterpret_cast<int *>(r1) = syscall_epoll_create(
+                    reinterpret_cast<int *>(r3));
+            }
+            break;
+
+        case __syscall_epoll_ctl:
+            {
+                auto p = reinterpret_cast<__syscall_epoll_ctl_params *>(r2);
+                *reinterpret_cast<int *>(r1) = syscall_epoll_ctl(p->epfd, p->op, p->fd,
+                    p->event, reinterpret_cast<int *>(r3));
+            }
+            break;
+
+        case __syscall_epoll_wait:
+            {
+                auto p = reinterpret_cast<__syscall_epoll_wait_params *>(r2);
+                *reinterpret_cast<int *>(r1) = syscall_epoll_wait(p->epfd, p->events,
+                    p->n, p->timeout, reinterpret_cast<int *>(r3));
+            }
+            break;
+
+        case __syscall_poll:
+            {
+                auto p = reinterpret_cast<__syscall_poll_params *>(r2);
+                *reinterpret_cast<int *>(r1) = syscall_poll(p->fds, p->nfds, p->tmo_p,
+                    reinterpret_cast<int *>(r3));
+            }
+            break;
+
 #if 0
 
         case __syscall_setsupervisorvisible:

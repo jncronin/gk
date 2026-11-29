@@ -51,3 +51,20 @@ int SocketFile::Accept(void *addr, unsigned int *addrlen, int *_errno)
     *_errno = ENOTSUP;
     return -1;
 }
+
+FileEvent *SocketFile::GetEvent(unsigned int evtype)
+{
+    switch(evtype)
+    {
+        case POLLIN:
+            return &sck->ev_in;
+        case POLLOUT:
+            return &sck->ev_out;
+        case POLLERR:
+            return &sck->ev_err;
+        case POLLHUP:
+            return &sck->ev_hup;
+        default:
+            return nullptr;
+    }
+}

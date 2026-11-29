@@ -531,4 +531,7 @@ void IP4Socket::HandleWaitingReads()
             read_waiting_threads.Read(&rwt);
         }
     }
+
+    if(recv_packets.empty())
+        ev_in.Signal(false);
 }

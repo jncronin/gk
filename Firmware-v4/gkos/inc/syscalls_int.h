@@ -200,6 +200,12 @@ int syscall_setoled(int pid, int scr_id,
     int fd, unsigned int w, unsigned int h,
     unsigned int pf, unsigned int stride, int *_errno);
 
+int syscall_epoll_create(int *_errno);
+int syscall_epoll_ctl(int epfd, int op, int fd, struct epoll_event *event, int *_errno);
+int syscall_epoll_wait(int epfd, struct epoll_event *event, int n,
+    const struct timespec *tout, int *_errno);
+int syscall_poll(struct pollfd *fds, nfds_t nfds, const struct timespec *tout, int *_errno);
+
 static inline int deferred_return(int *_errno = nullptr, kernel_time until = kernel_time_invalid())
 {
     auto t = GetCurrentKernelThreadForCore();
