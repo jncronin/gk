@@ -47,6 +47,7 @@ class EventWaiter : public std::enable_shared_from_this<EventWaiter>
 
         int Wait(kernel_time tout = kernel_time(), PEventWaiterResult res = nullptr);
         int Signal(PFile f, unsigned int ev_type, uint64_t opaque_user_data);
+        int _Signal(PFile f, unsigned int ev_type, uint64_t opaque_user_data);
 
         int AddEvent(PFile f, unsigned int ev_type);
         int DelEvent(PFile f, unsigned int ev_type);

@@ -70,7 +70,7 @@ int FileEvent::Wait(PFileEventWaiter w,
     CriticalGuard cg(sl);
     if(check_level_first && level)
     {
-        w->Signal(f, evtype, opaque_user_data);
+        w->_Signal(f, evtype, opaque_user_data);
         return 0;
     }
 
@@ -88,7 +88,13 @@ bool FileEvent::WaiterResp::operator<(const FileEvent::WaiterResp &other) const
 
 int EventWaiter::Signal(PFile f, unsigned int ev_type, uint64_t opaque_user_data)
 {
-    CriticalGuard cg(sl, ThreadList.sl);
+    CriticalGuard cg(sl);
+    return _Signal(f, ev_type, opaque_user_data);
+}
+
+int EventWaiter::_Signal(PFile f, unsigned int ev_type, uint64_t opaque_user_data)
+{
+    CriticalGuard cg(ThreadList.sl);
     auto tnow = clock_cur();
 
     // store a list of threads to wake here, then wake them all up at the end
