@@ -503,14 +503,16 @@ int TCPSocket::BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno)
         {
             sockaddr_in any_addr = saddr;
             any_addr.sin_addr.s_addr = 0;
-            if(bound_tcp_sockets.find(any_addr) != bound_tcp_sockets.end())
+            auto iter_any = bound_tcp_sockets.find(any_addr);
+            if(iter_any != bound_tcp_sockets.end() && iter_any->second.lock())
             {
                 *_errno = EADDRINUSE;
                 klog("tcp: cannot bind: IPADDR_ANY bound for %u\n", ntohs(saddr.sin_port));
                 return -1;
             }
         }
-        if(bound_tcp_sockets.find(saddr) != bound_tcp_sockets.end())
+        auto iter = bound_tcp_sockets.find(saddr);
+        if(iter != bound_tcp_sockets.end() && iter->second.lock())
         {
             // already bound
             // TODO: handle REUSEADDR/REUSEPORT
