@@ -25,8 +25,8 @@ __attribute__((section(".sram2_header"))) cm33_data_kernel dk;
 
 const pin BTN_MCU_VOLUP { GPIOH, 2 };
 const pin BTN_MCU_VOLDOWN { GPIOJ, 0 };
-const pin BTN_MCU_RB { GPIOB, 10 };
-const pin BTN_MCU_LB { GPIOB, 0 };
+const pin BTN_MCU_RB_mainboard { GPIOB, 10 };
+const pin BTN_MCU_LB_mainboard { GPIOB, 0 };
 
 const uint32_t rb_size = 256;
 __attribute__((section(".sram2"))) volatile uint32_t rb[rb_size];
@@ -297,8 +297,8 @@ const joy_pin JOY_TILT_DOWN(dj_TILT, digi_joy::up);
 
 Debounce db_VOLUP(BTN_MCU_VOLUP, GK_KEYVOLUP);
 Debounce db_VOLDOWN(BTN_MCU_VOLDOWN, GK_KEYVOLDOWN);
-Debounce db_LB(BTN_MCU_LB, GK_KEYLB);
-Debounce db_RB(BTN_MCU_RB, GK_KEYRB);
+Debounce db_LB_mainboard(BTN_MCU_LB_mainboard, GK_KEYLB);
+Debounce db_RB_mainboard(BTN_MCU_RB_mainboard, GK_KEYRB);
 Debounce db_A(BTN_MCU_A, GK_KEYA);
 Debounce db_B(BTN_MCU_B, GK_KEYB);
 Debounce db_X(BTN_MCU_X, GK_KEYX);
@@ -311,6 +311,8 @@ Debounce db_SELECT(BTN_MCU_SELECT, GK_KEYSELECT);
 Debounce db_START(BTN_MCU_START, GK_KEYSTART);
 Debounce db_LT(BTN_MCU_LT, GK_KEYLT);
 Debounce db_RT(BTN_MCU_RT, GK_KEYRT);
+Debounce db_LB_controls(BTN_MCU_LT, GK_KEYLB);
+Debounce db_RB_controls(BTN_MCU_RT, GK_KEYRB);
 Debounce db_JOYBTNA(BTN_MCU_JOY_A, GK_KEYJOY);
 Debounce db_JOYBTNB(BTN_MCU_JOY_B, GK_KEYJOYB);
 Debounce db_MENU(BTN_MCU_MENU, GK_KEYMENU);
@@ -873,8 +875,6 @@ static void tick()
 
     db_tick(db_VOLUP);
     db_tick(db_VOLDOWN);
-    db_tick(db_LB);
-    db_tick(db_RB);
     db_tick(db_A);
     db_tick(db_B);
     db_tick(db_X);
@@ -885,8 +885,19 @@ static void tick()
     db_tick(db_R);
     db_tick(db_SELECT);
     db_tick(db_START);
-    db_tick(db_LT);
-    db_tick(db_RT);
+    if(use_extadc)
+    {
+        db_tick(db_LB_controls);
+        db_tick(db_RB_controls);
+        // TODO: digital input on throttle pins
+    }
+    else
+    {
+        db_tick(db_LB_mainboard);
+        db_tick(db_RB_mainboard);
+        db_tick(db_LT);
+        db_tick(db_RT);
+    }
     db_tick(db_JOYBTNA);
     db_tick(db_JOYBTNB);
     db_tick(db_MENU);
