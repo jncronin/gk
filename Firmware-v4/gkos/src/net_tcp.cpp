@@ -302,6 +302,10 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                 // For now, silently drop out-of-order packets.  Eventually, store their packets somewhere
                 //  and realign later
                 // handle wraparound
+                /*klog("net: tcp packet received %u - %u, expect %u\n",
+                    seq_id - peer_seq_start,
+                    seq_id + buf->GetSize() - peer_seq_start,
+                    n_data_received); */
                 auto seq_discrepancy = static_cast<int32_t>((peer_seq_start + n_data_received) - seq_id);
                 if(seq_discrepancy >= 0)
                 {
@@ -316,6 +320,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                         if(recv_packets.Write(rp))
                         {
                             n_data_received += buf->GetSize();
+                            //klog("net: tcp received packet of size %zu\n", buf->GetSize());
 
                             HandleWaitingReads();
                             ret = NET_KEEPPACKET;
@@ -325,9 +330,20 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                                 ev_in.Signal();
                             }
                         }
+                        else
+                        {
+                            klog("net: dropped packet of size %zu as recv_packets overflowed\n",
+                                buf->GetSize());
+                        }
+                    }
+                    else
+                    {
+                        klog("net: dropped out of order packet of size %zu\n",
+                            buf->GetSize());
                     }
 
                     // send ack
+                    klog("net: tcp packet acknowledge %u\n", n_data_received);
                     net_tcp_send_empty_msg(src, src_port, my_seq_start + n_data_sent,
                         peer_seq_start + n_data_received, dest, dest_port, FLAG_ACK,
                         get_wnd_size());
