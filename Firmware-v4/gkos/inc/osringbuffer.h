@@ -92,6 +92,20 @@ template<typename T, unsigned int nitems> class RingBuffer<T, nitems, true>
             return nread;
         }
 
+        int Pop(int n = 1)
+        {
+            int nread = 0;
+            for(int i = 0; i < n; i++, nread++)
+            {
+                if(empty())
+                {
+                    return nread;
+                }
+                _rptr = ptr_plus_one(_rptr);
+            }
+            return nread;
+        }
+
         int Peek(T *d, int n = 1)
         {
             int nread = 0;
@@ -103,6 +117,24 @@ template<typename T, unsigned int nitems> class RingBuffer<T, nitems, true>
                     return nread;
                 }
                 d[i] = b[pptr];
+                pptr = ptr_plus_one(pptr);
+            }
+            return nread;
+        }
+
+        /* Get the addresses of structs in the queue, to allow for them
+            to be edited */
+        int Peek(T ** d, int n = 1)
+        {
+            int nread = 0;
+            size_t pptr = _rptr;
+            for(int i = 0; i < n; i++, nread++)
+            {
+                if(pptr == _wptr)
+                {
+                    return nread;
+                }
+                d[i] = &b[pptr];
                 pptr = ptr_plus_one(pptr);
             }
             return nread;
