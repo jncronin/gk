@@ -500,8 +500,43 @@ int syscall_accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen, int *_
         *_errno = EBADF;
         return -1;
     }
+
+    // bring addr and addrlen into kernel
+    sockaddr *kaddr = nullptr;
+    socklen_t *kaddrlen = nullptr;
+    if(addr && addrlen)
+    {
+        kaddr = (sockaddr *)malloc(std::min((size_t)*addrlen, sizeof(sockaddr)));
+        if(!kaddr)
+        {
+            *_errno = ENOMEM;
+            return -1;
+        }
+        kaddrlen = (socklen_t *)malloc(sizeof(socklen_t));
+        if(!kaddrlen)
+        {
+            free(kaddr);
+            *_errno = ENOMEM;
+            return -1;
+        }
+
+        *kaddrlen = *addrlen;
+    }
     
-    return net_deferred_return(sck->AcceptAsync(addr, addrlen, _errno), _errno);
+    auto ret = net_deferred_return(sck->AcceptAsync(addr, addrlen, _errno), _errno);
+
+    if(kaddr && kaddrlen)
+    {
+        if(ret == 0)
+        {
+            memcpy(addr, kaddr, std::min((size_t)*addrlen, (size_t)*kaddrlen));
+            *addrlen = *kaddrlen;
+        }
+        free(kaddr);
+        free(kaddrlen);
+    }
+
+    return ret;
 }
 
 int accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen)

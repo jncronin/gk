@@ -545,12 +545,15 @@ class TCPSocket : public IP4Socket
         };
         RingBuffer<pending_accept_req, 64> pending_accept_queue;
         Thread *accept_t = nullptr;
+        sockaddr *accept_from = nullptr;
+        socklen_t *accept_fromlen = nullptr;
         Thread *close_t = nullptr;
 
         int backlog_max;
 
         int PairConnectAccept(const pending_accept_req &req,
-            Thread *t, int *_errno, bool is_async);
+            Thread *t, int *_errno, bool is_async,
+            sockaddr *from, socklen_t *fromlen);
 
         int handle_rst();
         int handle_closed(bool orderly);

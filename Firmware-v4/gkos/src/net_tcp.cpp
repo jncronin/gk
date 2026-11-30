@@ -268,8 +268,16 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                     if(accept_t)
                     {
                         auto caccept_t = accept_t;
+                        auto caccept_from = accept_from;
+                        auto caccept_fromlen = accept_fromlen;
                         accept_t = nullptr;
-                        return PairConnectAccept(std::move(par), caccept_t, (int *)&accept_t->ss_p.ival2, true);
+                        accept_from = nullptr;
+                        accept_fromlen = nullptr;
+                        ret = PairConnectAccept(std::move(par), caccept_t, (int *)&accept_t->ss_p.ival2, true,
+                            caccept_from, caccept_fromlen);
+                        if(pending_accept_queue.empty())
+                            ev_in.Signal(false);
+                        return ret;
                     }
                     else
                     {
@@ -464,7 +472,8 @@ int TCPSocket::CloseAsync(int *_errno)
         auto iter = bound_tcp_sockets.begin();
         while(iter != bound_tcp_sockets.end())
         {
-            if(iter->second.lock().get() == this)
+            auto pbsck = iter->second.lock();
+            if(!pbsck || pbsck.get() == this)
             {
                 iter = bound_tcp_sockets.erase(iter);
             }
@@ -563,7 +572,7 @@ int TCPSocket::ListenAsync(int backlog, int *_errno)
 }
 
 int TCPSocket::PairConnectAccept(const pending_accept_req &req,
-            Thread *t, int *_errno, bool is_async)
+            Thread *t, int *_errno, bool is_async, sockaddr *from, socklen_t *fromlen)
 {
     // This can be called either from the tcpip thread or the application thread
     // We have the spinlock in either case
@@ -626,8 +635,14 @@ int TCPSocket::PairConnectAccept(const pending_accept_req &req,
         connected_sockets[sp] = nsck;
     }
 
-    // return success
+    // report who connected
+    if(from && fromlen)
+    {
+        memcpy(from, &req.from, *fromlen);
+        *fromlen = sizeof(req.from);
+    }
 
+    // return success
     if(is_async)
     {
         t->ss_p.ival1 = fildes;
@@ -731,7 +746,8 @@ int TCPSocket::AcceptAsync(sockaddr *sockaddr, socklen_t *addrlen, int *_errno)
         pending_accept_req par;
         if(pending_accept_queue.Read(&par))
         {
-            auto ret = PairConnectAccept(std::move(par), GetCurrentThreadForCore(), _errno, false);
+            auto ret = PairConnectAccept(std::move(par), GetCurrentThreadForCore(), _errno, false,
+                sockaddr, addrlen);
             if(pending_accept_queue.empty())
                 ev_in.Signal(false);
             return ret;
@@ -740,6 +756,8 @@ int TCPSocket::AcceptAsync(sockaddr *sockaddr, socklen_t *addrlen, int *_errno)
         {
             // no pending accepts, block
             accept_t = GetCurrentThreadForCore();
+            accept_from = sockaddr;
+            accept_fromlen = addrlen;
             return -2;
         }
     }
