@@ -523,7 +523,7 @@ int syscall_accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen, int *_
         *kaddrlen = *addrlen;
     }
     
-    auto ret = net_deferred_return(sck->AcceptAsync(addr, addrlen, _errno), _errno);
+    auto ret = net_deferred_return(sck->AcceptAsync(kaddr, kaddrlen, _errno), _errno);
 
     if(kaddr && kaddrlen)
     {
