@@ -55,7 +55,10 @@ static void *net_thread(void *_params)
                     break;
 
                 case net_msg::net_msg_type::HandleWaitingReads:
-                    m.msg_data.ipsck->HandleWaitingReads();
+                    {
+                        CriticalGuard cg(m.msg_data.ipsck->sl);
+                        m.msg_data.ipsck->HandleWaitingReads();
+                    }
                     break;
             }
         }
