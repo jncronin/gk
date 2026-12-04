@@ -216,34 +216,38 @@ int net_set_ip_address(const IP4Address &addr)
 {
     net_msg m;
     m.msg_type = net_msg::net_msg_type::SetIPAddress;
-    m.msg_data.ipaddr = addr;
+    m.d = addr;
     return net_queue_msg(m);
 }
 
 void net_ip_handle_set_ip_address(const net_msg &m)
 {
     CriticalGuard cg(s_ips);
-    ourips.push_back(m.msg_data.ipaddr);
+    auto ipr = std::get<IP4Address>(m.d);
+    ourips.push_back(ipr);
     cg.unlock();
 
-    m.msg_data.ipaddr.iface->SendMessage({ .msg_type = netiface_msg::netiface_msg_type::IPAssigned,
-        .addr = m.msg_data.ipaddr.addr });
+    ipr.iface->SendMessage({ .msg_type = netiface_msg::netiface_msg_type::IPAssigned,
+        .addr = ipr.addr });
 }
 
 int net_delete_ip_address_for_iface(const NetInterface *iface)
 {
     net_msg m;
     m.msg_type = net_msg::net_msg_type::DeleteIPAddressForIface;
-    m.msg_data.ipaddr.iface = (NetInterface *)iface;
+    IP4Address ip4addr;
+    ip4addr.iface = (NetInterface *)iface;
+    m.d = ip4addr;
     return net_queue_msg(m);
 }
 
 void net_ip_handle_delete_ip_address_for_iface(const net_msg &m)
 {
     CriticalGuard cg(s_ips);
+    auto iface = std::get<IP4Address>(m.d).iface;
     for(auto iter = ourips.begin(); iter != ourips.end();)
     {
-        if(iter->iface == m.msg_data.ipaddr.iface)
+        if(iter->iface == iface)
             iter = ourips.erase(iter);
         else
             iter++;
@@ -353,10 +357,12 @@ int net_ip_get_hardware_address_and_send(pbuf_t buf,
         // send arp request with promise to send
         net_msg msg;
         msg.msg_type = net_msg::net_msg_type::ArpRequestAndSend;
-        msg.msg_data.arp_request.addr = actdest;
-        msg.msg_data.arp_request.buf = buf;
-        msg.msg_data.arp_request.iface = route->addr.iface;
-        msg.msg_data.arp_request.release_buffer = release_buffer;
+        msg.d = net_msg::arp_request_t {
+            .buf = buf,
+            .iface = route->addr.iface,
+            .addr = actdest,
+            .release_buffer = release_buffer
+        };
 
         klog("net: arp request sent for %s, queueing message of length %u\n",
             actdest.ToString().c_str(), buf->GetSize());

@@ -72,7 +72,7 @@ static void add_extra_requests(char *buf, size_t *ptr,
 
 static int send_discover(dhcpc_request &dr)
 {
-    auto pbuf = net_allocate_pbuf(NET_MAX_PACKET_SIZE);
+    auto pbuf = net_allocate_pbuf(NET_MAX_PACKET_SIZE, NET_PBUF_POOL_SENDDATA);
     if(!pbuf)
     {
         return NET_NOMEM;
@@ -124,7 +124,7 @@ static int send_request(dhcpc_request &dr, const IP4Addr &yiaddr,
     const IP4Addr &siaddr, const uint32_t *servid,
     const std::string &client_host_name = "")
 {
-    auto pbuf = net_allocate_pbuf(NET_MAX_PACKET_SIZE);
+    auto pbuf = net_allocate_pbuf(NET_MAX_PACKET_SIZE, NET_PBUF_POOL_SENDDATA);
     if(!pbuf)
     {
         return NET_NOMEM;

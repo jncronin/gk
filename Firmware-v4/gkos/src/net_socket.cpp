@@ -68,6 +68,11 @@ void Socket::HandleWaitingReads()
     
 }
 
+bool Socket::SendToInt(const net_msg &)
+{
+    return false;
+}
+
 int syscall_socket(int domain, int type, int protocol, int *_errno)
 {
     // sanity check arguments
@@ -407,59 +412,8 @@ int syscall_sendto(int sockfd, const void *buf, size_t len, int flags,
         return -1;
     }
 
-    /* If userspace call then we need to copy the data into kernel memory.
-        An optimization here would be to copy direct to a pbuf. */
-    void *kbuf;
-    sockaddr *kdest_addr;
-    if((uintptr_t)buf < UH_START)
-    {
-        kbuf = malloc(len);
-        if(!kbuf)
-        {
-            *_errno = ENOMEM;
-            return -1;
-        }
-        klog("sendto: allocate %zu bytes for kbuf @ %p\n", len, kbuf);
-        memcpy(kbuf, buf, len);
-    }
-    else
-    {
-        kbuf = (void *)buf;
-    }
-
-    if(dest_addr && (uintptr_t)dest_addr < UH_START)
-    {
-        kdest_addr = (sockaddr *)malloc(addrlen);
-        if(!kdest_addr)
-        {
-            if(kbuf && kbuf != buf)
-            {
-                free(kbuf);
-            }
-            *_errno = ENOMEM;
-            return -1;
-        }
-        memcpy(kdest_addr, dest_addr, addrlen);
-        klog("sendto: allocate %zu bytes for kdest_addr @ %p\n", addrlen, kdest_addr);
-    }
-    else
-    {
-        kdest_addr = (sockaddr *)dest_addr;
-    }
-
     GetCurrentThreadForCore()->ss.Signal(SimpleSignal::Set, 0U);
-    auto ret = net_deferred_return(sck->SendToAsync(kbuf, len, flags, kdest_addr, addrlen, _errno), _errno);
-
-    if(kbuf && kbuf != buf)
-    {
-        klog("sendto: free kbuf @ %p\n", kbuf);
-        free(kbuf);
-    }
-    if(kdest_addr && kdest_addr != dest_addr)
-    {
-        klog("sendto: free kdest_addr @ %p\n", kdest_addr);
-        free(kdest_addr);
-    }
+    auto ret = net_deferred_return(sck->SendToAsync(buf, len, flags, dest_addr, addrlen, _errno), _errno);
 
     return ret;
 }
@@ -506,7 +460,7 @@ int syscall_accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen, int *_
     socklen_t *kaddrlen = nullptr;
     if(addr && addrlen)
     {
-        kaddr = (sockaddr *)malloc(std::min((size_t)*addrlen, sizeof(sockaddr)));
+        kaddr = (sockaddr *)malloc(std::min(*addrlen, (socklen_t)sizeof(sockaddr)));
         if(!kaddr)
         {
             *_errno = ENOMEM;
@@ -598,4 +552,30 @@ int setsockopt(int sockfd, int level, int option_name, const void *opt_val, sock
     if(_errno)
         errno = _errno;
     return ret;
+}
+
+ssize_t SocketData::Packetize(const void *buf, size_t len, size_t maxpacket)
+{
+    size_t n_sent = 0;
+    while(n_sent < len)
+    {
+        auto n_left = len - n_sent;
+        auto n_packet = std::min(n_left, maxpacket);
+
+        auto pbuf = net_allocate_pbuf(n_packet, NET_PBUF_POOL_SENDDATA);
+        if(pbuf)
+        {
+            auto pdata = pbuf->Ptr(0);
+            memcpy(pdata, &((char *)buf)[n_sent], n_packet);
+            d.push_back(pbuf);
+            n_sent += n_packet;
+        }
+        else
+            break;
+    }
+
+    if(!n_sent)
+        return -1;
+    else
+        return (ssize_t)n_sent;
 }

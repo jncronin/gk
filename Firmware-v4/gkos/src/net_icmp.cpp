@@ -12,7 +12,7 @@ static int net_handle_icmp_echo_request(const IP4Packet &pkt, const IP4Route *ro
     else
     {
         // allocate a pbuf
-        auto pbuf = net_allocate_pbuf(pkt_size);
+        auto pbuf = net_allocate_pbuf(pkt_size, NET_PBUF_POOL_SENDDATA);
         if(!pbuf)
         {
             return NET_NOMEM;

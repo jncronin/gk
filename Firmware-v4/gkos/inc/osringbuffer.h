@@ -5,6 +5,7 @@
 #include <cstring>
 #include <utility>
 #include <type_traits>
+#include <optional>
 #include "gk_conf.h"
 #include "osmutex.h"
 #include "lockfreebuffer.h"
@@ -20,7 +21,7 @@ template<typename T, unsigned int nitems> class RingBuffer<T, nitems, true>
     protected:
         size_t _wptr = 0;
         size_t _rptr = 0;
-        T b[nitems];
+        std::optional<T> b[nitems];
         constexpr inline unsigned int ptr_plus_one(unsigned int p)
         {
             p++;
@@ -86,7 +87,8 @@ template<typename T, unsigned int nitems> class RingBuffer<T, nitems, true>
                 {
                     return nread;
                 }
-                d[i] = b[_rptr];
+                d[i] = std::move(*b[_rptr]);
+                b[_rptr].reset();
                 _rptr = ptr_plus_one(_rptr);
             }
             return nread;
@@ -101,6 +103,7 @@ template<typename T, unsigned int nitems> class RingBuffer<T, nitems, true>
                 {
                     return nread;
                 }
+                b[_rptr].reset();
                 _rptr = ptr_plus_one(_rptr);
             }
             return nread;
@@ -116,7 +119,7 @@ template<typename T, unsigned int nitems> class RingBuffer<T, nitems, true>
                 {
                     return nread;
                 }
-                d[i] = b[pptr];
+                d[i] = *b[pptr];
                 pptr = ptr_plus_one(pptr);
             }
             return nread;
@@ -134,7 +137,7 @@ template<typename T, unsigned int nitems> class RingBuffer<T, nitems, true>
                 {
                     return nread;
                 }
-                d[i] = &b[pptr];
+                d[i] = &b[pptr].value();
                 pptr = ptr_plus_one(pptr);
             }
             return nread;

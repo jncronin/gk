@@ -152,7 +152,7 @@ int UDPSocket::RecvFromAsync(void *buf, size_t len, int flags,
     {
         net_msg msg;
         msg.msg_type = net_msg::net_msg_type::HandleWaitingReads;
-        msg.msg_data.ipsck = this;
+        msg.d = this;
         net_queue_msg(msg);
         return -2;
     }
@@ -171,21 +171,45 @@ int UDPSocket::SendToAsync(const void *buf, size_t len, int flags,
         *_errno = EINVAL;
         return -1;
     }
-    if(len >= PBUF_SIZE - NET_SIZE_UDP)
+    if(len >= NET_UDP_MAX_PACKET)
     {
         *_errno = EMSGSIZE;
         return -1;
     }
 
+    ThreadDeletionPreventionGuard tdpg;
+    // bring the data into kernel space so it can be accessed by the kernel thread
+    SocketData sd;
+    if(dest_addr && addrlen)
+    {
+        addrlen = std::min(addrlen, (socklen_t)sizeof(sd.other));
+        memcpy(&sd.other, dest_addr, addrlen);
+        sd.other_len = addrlen;
+    }
+    else
+    {
+        sd.other_len = 0;
+    }
+
+    sd.Packetize(buf, len, NET_UDP_MAX_PACKET);
+
+    if(sd.d.empty())
+    {
+        // out of space
+        *_errno = EWOULDBLOCK;
+        return -1;
+    }
+
+    // send to net thread
     net_msg msg;
     msg.msg_type = net_msg::net_msg_type::UDPSendDgram;
-    msg.msg_data.udpsend.buf = (char *)buf;
-    msg.msg_data.udpsend.n = len;
-    msg.msg_data.udpsend.flags = flags;
-    msg.msg_data.udpsend.dest_addr = (sockaddr_in *)dest_addr;
-    msg.msg_data.udpsend.addrlen = addrlen;
-    msg.msg_data.udpsend.t = GetCurrentThreadForCore();
-    msg.msg_data.udpsend.sck = this;
+    msg.d = net_msg::senddata_t
+    {
+        .flags = flags,
+        .t = GetCurrentThreadForCore(),
+        .sck = this,
+        .sd = sd
+    };
 
     auto qret = net_queue_msg(msg);
     if(qret != NET_OK)
@@ -199,15 +223,29 @@ int UDPSocket::SendToAsync(const void *buf, size_t len, int flags,
 
 bool UDPSocket::SendToInt(const net_msg &m)
 {
-    // store to a packet
     CriticalGuard cg(sl);
+
+    auto &msg = std::get<net_msg::senddata_t>(m.d);
+
+    if(msg.sd.other.sa_family != AF_INET)
+    {
+        klog("net: udp: sendto(): unsupported address family: %d\n",
+            msg.sd.other.sa_family);
+    }
+    auto ip4addr = (sockaddr_in *)&msg.sd.other;
+    if(msg.sd.other_len < sizeof(sockaddr_in))
+    {
+        msg.t->ss_p.ival1 = -1;
+        msg.t->ss_p.ival2 = EINVAL;
+        msg.t->ss.Signal();
+    }
 
     // if we are not bound to a port/addr, we need to choose the appropriate source address, and a random port
     IP4Route *route_ptr = nullptr;
     IP4Route route;
     if(!bound_addr.get() || !port)
     {
-        IP4Addr targ_addr(m.msg_data.udpsend.dest_addr->sin_addr.s_addr);
+        IP4Addr targ_addr(ip4addr->sin_addr.s_addr);
         // we need to identify the appropriate route, and use the ip address of that route
         if(net_ip_get_route_for_address(targ_addr, &route) != NET_OK)
         {
@@ -246,33 +284,43 @@ bool UDPSocket::SendToInt(const net_msg &m)
             bound_addr.ToString().c_str(), ntohs(port));
     }
 
-    const auto &msg = m.msg_data.udpsend;
-    auto pbuf = net_allocate_pbuf(msg.n);
-    if(!pbuf)
+    if(msg.sd.d.empty())
     {
-        // deferred return
+        // no data
         msg.t->ss_p.ival1 = -1;
-        msg.t->ss_p.ival2 = ENOMEM;
+        msg.t->ss_p.ival2 = ENODATA;
         msg.t->ss.Signal();
         return false;
     }
-
-    auto data = pbuf->Ptr(0);
+    if(msg.sd.d.size() > 1)
     {
-        //SharedMemoryGuard(msg.buf, msg.n, true, false);
-        memcpy(data, msg.buf, msg.n);
+        klog("net: udp: warning: trying to send multi-packet dgram.  All packets after first will be dropped\n");
     }
 
-    bool sret;
+    bool sret = false;
+    size_t n_sent = 0;
+    auto pkt_size = msg.sd.d[0]->GetSize();
+    switch(msg.sd.other.sa_family)
     {
-        //SharedMemoryGuard(msg.dest_addr, sizeof(sockaddr_in), true, false);
-        sret = net_udp_decorate_packet(pbuf,
-            msg.dest_addr->sin_addr.s_addr, msg.dest_addr->sin_port,
-            bound_addr, port, true, route_ptr);
+        case AF_INET:
+            {
+                auto ipaddr = (sockaddr_in *)&msg.sd.other;
+                sret = net_udp_decorate_packet(msg.sd.d[0],
+                    ipaddr->sin_addr.s_addr, ipaddr->sin_port,
+                    bound_addr, port, true, route_ptr);
+            }
+            break;
+
+        default:
+            klog("net: udp: sendto(), unsupported address family: %d\n",
+                msg.sd.other.sa_family);
+            break;
     }
+
     if(sret)
     {
-        msg.t->ss_p.uval1 = msg.n;
+        n_sent += pkt_size;
+        msg.t->ss_p.uval1 = n_sent;
         msg.t->ss.Signal();
     }
     else
@@ -293,7 +341,7 @@ int UDPSocket::CloseAsync(int *_errno)
 
 void net_udp_handle_sendto(const net_msg &m)
 {
-    m.msg_data.udpsend.sck->SendToInt(m);
+    std::get<net_msg::senddata_t>(m.d).sck->SendToInt(m);
 }
 
 bool net_udp_decorate_packet(pbuf_t buf, 

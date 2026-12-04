@@ -125,7 +125,7 @@ static void net_tcp_send_empty_msg(const IP4Addr &dest, uint16_t port,
     if(route_ret != NET_OK)
         return;
     
-    auto pbuf = net_allocate_pbuf(0);
+    auto pbuf = net_allocate_pbuf(0, NET_PBUF_POOL_SENDDATA);
     if(!pbuf)
         return;
 
@@ -223,7 +223,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                 peer_seq_start = seq_id;
                 my_seq_start = rand();
 
-                auto pbuf = net_allocate_pbuf(0);
+                auto pbuf = net_allocate_pbuf(0, NET_PBUF_POOL_SENDDATA);
                 if(!pbuf)
                 {
                     return NET_NOMEM;
@@ -712,7 +712,7 @@ int TCPSocket::RecvFromAsync(void *buf, size_t len, int flags,
     {
         net_msg msg;
         msg.msg_type = net_msg::net_msg_type::HandleWaitingReads;
-        msg.msg_data.ipsck = this;
+        msg.d = this;
         net_queue_msg(msg);
         return -2;
     }
@@ -721,15 +721,39 @@ int TCPSocket::RecvFromAsync(void *buf, size_t len, int flags,
 int TCPSocket::SendToAsync(const void *buf, size_t len, int flags,
     const struct sockaddr *dest_addr, socklen_t addrlen, int *_errno)
 {
+    ThreadDeletionPreventionGuard tdpg;
+    // copy the data to kernel space so it can be accessed by net thread
+    SocketData sd;
+    if(dest_addr && addrlen)
+    {
+        addrlen = std::min(addrlen, (socklen_t)sizeof(sd.other));
+        memcpy(&sd.other, dest_addr, addrlen);
+        sd.other_len = addrlen;
+    }
+    else
+    {
+        sd.other_len = 0;
+    }
+
+    // split the data into packets
+    sd.Packetize(buf, len, NET_TCP_MAX_PACKET);
+
+    if(sd.d.empty())
+    {
+        // out of space
+        *_errno = EWOULDBLOCK;
+        return -1;
+    }
+
+    // send data to net thread
     net_msg msg;
     msg.msg_type = net_msg::net_msg_type::TCPSendBuffer;
-    msg.msg_data.tcpsend.buf = (char *)buf;
-    msg.msg_data.tcpsend.n = len;
-    msg.msg_data.tcpsend.flags = flags;
-    msg.msg_data.tcpsend.dest_addr = (sockaddr_in *)dest_addr;
-    msg.msg_data.tcpsend.addrlen = addrlen;
-    msg.msg_data.tcpsend.t = GetCurrentThreadForCore();
-    msg.msg_data.tcpsend.sck = this;
+    msg.d = net_msg::senddata_t {
+        .flags = flags,
+        .t = GetCurrentThreadForCore(),
+        .sck = this,
+        .sd = sd
+    };
 
     auto qret = net_queue_msg(msg);
     if(qret != NET_OK)
@@ -786,7 +810,7 @@ bool TCPSocket::SendToInt(const net_msg &m)
     
     CriticalGuard cg(sl);
 
-    const auto &msg = m.msg_data.tcpsend;
+    auto &msg = std::get<net_msg::senddata_t>(m.d);
 
     if(state != Established)
     {
@@ -796,45 +820,17 @@ bool TCPSocket::SendToInt(const net_msg &m)
         return false;
     }
 
-    // split into packets
+    // send each individual packet
     unsigned int n_sent = 0;
-    while(n_sent < msg.n)
+    for(auto &pkt : msg.sd.d)
     {
-        unsigned int n_left = msg.n - n_sent;
-        unsigned int n_packet = std::min(n_left, 1460U);
-
-        auto pbuf = net_allocate_pbuf(n_packet);
-        if(!pbuf)
-        {
-            // deferred return
-            if(n_sent)
-            {
-                msg.t->ss_p.uval1 = n_sent;
-                msg.t->ss.Signal();
-            }
-            else
-            {
-                msg.t->ss_p.ival1 = -1;
-                msg.t->ss_p.ival2 = ENOMEM;
-                msg.t->ss.Signal();
-            }
-            return false;
-        }
-
-        // copy data to packet
-        auto data = pbuf->Ptr(0);
-
-        {
-            //SharedMemoryGuard(&msg.buf[n_sent], n_packet, true, false);
-            memcpy(data, &msg.buf[n_sent], n_packet);
-        }
-
         auto seq_id = my_seq_start + n_data_sent;
-        auto cur_wnd_size = net_pbuf_nfree();
+        auto cur_wnd_size = net_pbuf_nfree(NET_PBUF_POOL_SENDDATA);
         cur_wnd_size = (cur_wnd_size < 4) ? 0UL : (cur_wnd_size - 4UL);    // leave us some space
         cur_wnd_size *= NET_MAX_PACKET_SIZE;
         cur_wnd_size = std::min(cur_wnd_size, 64000UL);
-        auto sret = net_tcp_decorate_packet(pbuf, peer_addr, peer_port,
+        auto pkt_size = pkt->GetSize();
+        auto sret = net_tcp_decorate_packet(pkt, peer_addr, peer_port,
             bound_addr, port, seq_id, peer_seq_start + n_data_received, FLAG_ACK,
             nullptr, 0,  cur_wnd_size, false, nullptr);
         if(sret)
@@ -842,14 +838,14 @@ bool TCPSocket::SendToInt(const net_msg &m)
             // store reference to buffer in timeout list
             tcp_sent_packet sp;
             sp.ms = clock_cur_ms();
-            sp.buf = pbuf;
+            sp.buf = pkt;
             sp.sck = this;
             sp.seq_id = seq_id;
             sp.ntimeouts = 0;
             sent_packets[seq_id] = sp;
 
-            n_data_sent += n_packet;
-            n_sent += n_packet;
+            n_data_sent += pkt_size;
+            n_sent += pkt_size;
         }
         else
         {
@@ -865,7 +861,7 @@ bool TCPSocket::SendToInt(const net_msg &m)
                 msg.t->ss_p.ival2 = EFAULT;
                 msg.t->ss.Signal();
             }
-            net_deallocate_pbuf(pbuf);
+            net_deallocate_pbuf(pkt);
             return false;
         }
     }
@@ -878,7 +874,7 @@ bool TCPSocket::SendToInt(const net_msg &m)
 
 void net_tcp_handle_sendto(const net_msg &m)
 {
-    m.msg_data.tcpsend.sck->SendToInt(m);
+    std::get<net_msg::senddata_t>(m.d).sck->SendToInt(m);
 }
 
 bool net_tcp_decorate_packet(pbuf_t buf,
@@ -984,7 +980,7 @@ static uint64_t calc_timeout(uint64_t start, int ntout)
 
 static uint16_t get_wnd_size()
 {
-    auto cur_wnd_size = net_pbuf_nfree();
+    auto cur_wnd_size = net_pbuf_nfree(NET_PBUF_POOL_SENDDATA);
     cur_wnd_size = std::max(0UL, cur_wnd_size - 4);    // leave us some space
     cur_wnd_size *= PBUF_SIZE - NET_SIZE_TCP;
     cur_wnd_size = std::min(cur_wnd_size, 64000UL);

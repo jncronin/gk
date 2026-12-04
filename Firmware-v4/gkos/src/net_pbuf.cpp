@@ -62,24 +62,33 @@ template <unsigned int bsize, unsigned int nbufs> class PBufAllocator
             return (char *)ret;
         }
 
-        void free(char *p)
+        bool free(char *p)
         {
             if((uintptr_t)p < vmb.base)
             {
                 //klog("net: pbuf: invalid address passed to free (too low): %p vs %p\n", p,
                 //    (void *)vmb.base);
-                return;
+                return false;
             }
             unsigned int cgid = ((uintptr_t)p - vmb.base) / bsize;
             if(cgid >= nbufs)
             {
                 //klog("net: pbuf: invalid address passed to free (too high): %p (cgid=%u)\n", p, cgid);
-                return;
+                return false;
             }
 
             CriticalGuard cg(sl);
-            clear_bit(cgid, bmp);
-            nalloc--;
+            if(test_bit(cgid, bmp))
+            {
+                clear_bit(cgid, bmp);
+                nalloc--;
+                return true;
+            }
+            else
+            {
+                klog("net: pbuf: double free\n");
+                return false;
+            }
         }
 
         size_t nfree()
@@ -91,31 +100,41 @@ template <unsigned int bsize, unsigned int nbufs> class PBufAllocator
 
 constexpr const unsigned int npbufs = PAGE_SIZE / PBUF_SIZE;
 constexpr const unsigned int nspbufs = PAGE_SIZE / SPBUF_SIZE;
+constexpr const size_t nbufpools = NET_PBUF_POOL_COUNT;
 
-static PBufAllocator<PBUF_SIZE, npbufs> ba;
-static PBufAllocator<SPBUF_SIZE, nspbufs> sba;
+static PBufAllocator<PBUF_SIZE, npbufs> ba[NET_PBUF_POOL_COUNT];
+static PBufAllocator<SPBUF_SIZE, nspbufs> sba[NET_PBUF_POOL_COUNT];
 
 int init_pbufs()
 {
-    if(ba.init() != 0)
+    for(auto i = 0u; i < NET_PBUF_POOL_COUNT; i++)
     {
-        klog("net: pbuf: ba.init() failed\n");
-        return -1;
-    }
-    if(sba.init() != 0)
-    {
-        klog("net: pbuf: sba.init() failed\n");
-        return -1;
+        new (&ba[i]) PBufAllocator<PBUF_SIZE, npbufs>();
+        new (&sba[i]) PBufAllocator<SPBUF_SIZE, nspbufs>();
+
+        if(ba[i].init() != 0)
+        {
+            klog("net: pbuf: ba.init() failed\n");
+            return -1;
+        }
+        if(sba[i].init() != 0)
+        {
+            klog("net: pbuf: sba.init() failed\n");
+            return -1;
+        }
     }
     return 0;
 }
 
-pbuf_t net_allocate_pbuf(size_t n, size_t offset)
+pbuf_t net_allocate_pbuf(size_t n, unsigned int pool, size_t offset)
 {
+    if(pool >= NET_PBUF_POOL_COUNT)
+        return nullptr;
+    
     auto act_size = n + sizeof(PBuf) + offset + NET_SIZE_ETHERNET_FOOTER;
     if(act_size <= SPBUF_SIZE)
     {
-        auto ret = sba.alloc();
+        auto ret = sba[pool].alloc();
         if(ret)
         {
             if((uintptr_t)ret & 0x3)
@@ -130,9 +149,9 @@ pbuf_t net_allocate_pbuf(size_t n, size_t offset)
             return b;
         }
     }
-    if(n <= PBUF_SIZE)
+    if(act_size <= PBUF_SIZE)
     {
-        auto ret = ba.alloc();
+        auto ret = ba[pool].alloc();
         if(ret)
         {
             if((uintptr_t)ret & 0x3)
@@ -158,13 +177,18 @@ void net_deallocate_pbuf(pbuf_t p)
         if(p->nrefs > 0)
             return;
     }
-    ba.free((char *)p);
-    sba.free((char *)p);
+    for(auto i = 0u; i < NET_PBUF_POOL_COUNT; i++)
+    {
+        if(ba[i].free((char *)p))
+            return;
+        if(sba[i].free((char *)p))
+            return;
+    }
 }
 
-size_t net_pbuf_nfree()
+size_t net_pbuf_nfree(unsigned int pool)
 {
-    return ba.nfree();
+    return ba[pool].nfree();
 }
 
 int PBuf::AddReference()
