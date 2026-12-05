@@ -4,8 +4,10 @@
 #include "vmem.h"
 #include "screen.h"
 
+#define COL_OFFSET 62
+
 /* OLED images are a 48x48 image offset within the 128x64 output image starting at coordinates
-    (80, 8).
+    (62, 8).
     
     The image itself is arranged in 8x 128 byte pages each representing a row 8 pixels high.
     Thus, the actual 48x48 image represents 6 pages.
@@ -145,7 +147,7 @@ static int update_oled_buffer(void *buf, const Process::oled_t *odata, int rot)
         for(auto icol = 0u; icol < GK_OLED_W; icol++)
         {
             uint8_t cur_byte = 0;
-            auto ocol = icol + 80u;
+            auto ocol = icol + (unsigned int)COL_OFFSET;
 
             for(auto ibit = 0u; ibit < 8u; ibit++)
             {
