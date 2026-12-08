@@ -10,6 +10,7 @@ public:
     virtual std::string name() = 0;
     virtual size_t block_size() = 0;
     virtual size_t block_count() = 0;
+    virtual bool ready() = 0;
     virtual int transfer(size_t block_start, size_t block_count, void *mem_address, bool is_read) = 0;
 };
 
@@ -26,6 +27,7 @@ public:
     virtual size_t block_size();
     virtual size_t block_count();
     virtual int transfer(size_t block_start, size_t block_count, void *mem_address, bool is_read);
+    virtual bool ready();
     bool is_parent_relative_access_valid(size_t block_start, size_t block_count);
 
     BlockSubDevice(std::shared_ptr<BlockDevice> parent, size_t offset, size_t nblocks,

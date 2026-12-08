@@ -168,7 +168,7 @@ class VirtioDevice
 
         int InitQueues(unsigned int nqueues = 1);
 
-        bool ready = false;
+        bool is_ready = false;
 
     public:
         virtual int Reset();
@@ -199,6 +199,7 @@ class VirtioBlkDevice : public VirtioDevice,
         int Interrupt();
         std::string Name();
 
+        bool ready();
         std::string name();
         size_t block_size();
         size_t block_count();

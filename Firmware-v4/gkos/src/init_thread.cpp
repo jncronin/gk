@@ -24,6 +24,7 @@ std::unique_ptr<WifiAirocNetInterface> airoc_if;
 
 extern unsigned int reboot_flags;
 
+std::shared_ptr<BlockDevice> root_dev;
 std::shared_ptr<BlockDevice> sd_dev;
 std::shared_ptr<BlockDevice> ext_dev;
 std::shared_ptr<BlockDevice> fat_dev;
@@ -39,19 +40,17 @@ void *init_thread(void *)
         persistent[PERSISTENT_ID_REBOOT_FLAGS] = 0;
     }
 
-    // Load SD card if not already populated (e.g. by virtio).  If not present then panic.
-    if(!sd_dev)
-    {
-        sd_dev = std::move(sd_get_device());
-    }
+    // Set up a cache on the SD card / virtio device
     if(!sd_dev || sd_dev->block_count() == 0)
     {
         klog("PANIC: no SD device found\n");
         screen_set_background_colour(0xff0000);
     }
+    root_dev = sdcache_create(sd_dev);
+
 
     // Read partition table of SD card, if no ext partition present then enter rawsd mode
-    auto ptable = mbr_parse(sd_dev);
+    auto ptable = mbr_parse(root_dev);
     for(auto &pte : ptable)
     {
         if(pte.driver == "ext" && !ext_dev)

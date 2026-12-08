@@ -23,6 +23,6 @@ int sd_unmount();
 int sd_transfer(uint32_t block_start, uint32_t block_count,
     void *mem_address, bool is_read);
 
-std::shared_ptr<BlockDevice> sd_get_device();
+std::shared_ptr<BlockDevice> sdcache_create(std::shared_ptr<BlockDevice> sd);
 
 #endif

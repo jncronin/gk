@@ -13,6 +13,10 @@
 #include "unittest.h"
 #endif
 
+// TODO: put all the functions here into the CachedBlockDevice object at the bottom,
+//  so that we can have a separate cache for each block device, if required
+static_assert(false == true);
+
 /* Whether to insert unmapped guard pages between the cache pages */
 #define SD_CACHE_GUARD_PAGES        1
 
@@ -367,12 +371,18 @@ int sdc_write(sdc_idx block_start, sdc_idx block_count, const void *mem_address)
 }
 
 #ifndef GK_UNIT_TEST
-class SDBlockDevice : public BlockDevice
+class CacheBlockDevice : public BlockDevice
 {
 protected:
     size_t nblocks = 0;
+    std::shared_ptr<BlockDevice> d;
 
 public:
+    bool ready()
+    {
+        return d->ready();
+    }
+
     std::string name()
     {
         return "sd";
@@ -406,10 +416,16 @@ public:
         }
         return sd_transfer(block_start, blockcount, mem_address, is_read);
     }
+
+    CacheBlockDevice(std::shared_ptr<BlockDevice> cached_d)
+    {
+        d = cached_d;
+    }
 };
 
-std::shared_ptr<BlockDevice> sd_get_device()
+std::shared_ptr<BlockDevice> sdcache_create(std::shared_ptr<BlockDevice> sd)
 {
-    return std::make_shared<SDBlockDevice>();
+    return std::make_shared<CacheBlockDevice>(sd);
 }
+
 #endif

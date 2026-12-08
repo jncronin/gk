@@ -87,7 +87,7 @@ int VirtioBlkDevice::Reset()
     klog("virtio: blk: added one device of %llu sectors (%llu bytes)\n",
         capacity, capacity * 512ULL);
 
-    ready = true;
+    is_ready = true;
 
     // enable irq
     EnableInterrupt(true);
@@ -141,9 +141,14 @@ int VirtioBlkDevice::Interrupt()
     return 0;
 }
 
+bool VirtioBlkDevice::ready()
+{
+    return is_ready;
+}
+
 int VirtioBlkDevice::Status()
 {
-    return 0;
+    return is_ready ? 0 : -1;
 }
 
 size_t VirtioBlkDevice::block_count()
@@ -158,7 +163,7 @@ size_t VirtioBlkDevice::block_size()
 
 int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_address, bool is_read)
 {
-    if(!ready)
+    if(!is_ready)
     {
         if(Reset() < 0)
         {
@@ -235,7 +240,7 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
         {
             // timeout
             klog("virtio: blk: timeout\n");
-            ready = false;
+            is_ready = false;
             return -1;
         }
     }

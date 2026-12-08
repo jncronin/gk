@@ -13,6 +13,7 @@
 #include "process.h"
 #include "cache.h"
 #include "screen.h"
+#include "block_dev.h"
 
 #define FS_PROVISION_BLOCK_SIZE     (4*1024*1024)
 
@@ -48,6 +49,7 @@ static volatile unsigned int fake_mbr_lba = 0;
 SimpleSignal fs_provision_complete;
 static FATFS fs;
 static FIL fp;
+extern std::shared_ptr<BlockDevice> root_dev;
 
 /* Extract a file from sd card to fat if requested */
 #if FS_PROVISION_EXTRACT_FILE
@@ -83,7 +85,7 @@ static bool prep_fake_mbr()
     auto p0_end = p0_lba + p0_len;
 
     /* Check fits on disk */
-    if(p0_end > sd_get_size()/512U)
+    if(p0_end > root_dev->block_count())
     {
         return false;
     }

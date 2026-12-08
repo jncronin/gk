@@ -16,6 +16,11 @@ size_t BlockSubDevice::block_count()
     return nblocks;
 }
 
+bool BlockSubDevice::ready()
+{
+    return parent->ready();
+}
+
 int BlockSubDevice::transfer(size_t block_start, size_t blockcount,
     void *mem_address, bool is_read)
 {
