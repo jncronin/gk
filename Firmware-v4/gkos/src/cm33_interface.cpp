@@ -8,6 +8,7 @@
 #include "osqueue.h"
 #include "process.h"
 #include "supervisor.h"
+#include "gk_conf.h"
 
 #define RISAF2_VMEM ((RISAF_TypeDef *)PMEM_TO_VMEM(RISAF2_BASE))
 #define RAMCFG_VMEM ((RAMCFG_TypeDef *)PMEM_TO_VMEM(RAMCFG_BASE))
@@ -16,6 +17,7 @@
 #define RISAB2_VMEM ((RISAB_TypeDef *)PMEM_TO_VMEM(RISAB2_BASE))
 #define RISAB3_VMEM ((RISAB_TypeDef *)PMEM_TO_VMEM(RISAB3_BASE))
 #define RISAB4_VMEM ((RISAB_TypeDef *)PMEM_TO_VMEM(RISAB4_BASE))
+#define RISAB5_VMEM ((RISAB_TypeDef *)PMEM_TO_VMEM(RISAB5_BASE))
 #define RISC_VMEM ((RISC_TypeDef *)PMEM_TO_VMEM(RISC_BASE))
 #define CA35SYSCFG_VMEM ((CA35SYSCFG_TypeDef *)PMEM_TO_VMEM(CA35SYSCFG_BASE))
 #define EXTI1_VMEM ((EXTI_TypeDef *)PMEM_TO_VMEM(EXTI1_BASE))
@@ -55,6 +57,8 @@ static int input_throttle_stick_ndetents = 0;
 static bool input_left_stick_4way = false;
 static bool input_right_stick_4way = false;
 static bool input_tilt_stick_4way = false;
+static bool oled_to_enable = false;
+static bool oled_to_disable = false;
 
 static void cm33_irq(exception_regs *, uint64_t);
 
@@ -66,7 +70,11 @@ static void sram_setup()
     __asm__ volatile ("dsb sy\n" ::: "memory");
 
     // RISAB3 (SRAM1) and RISAB4 (SRAM2) each have 32 pages of 8 blocks each
-    for(auto risab : { RISAB1_VMEM, RISAB2_VMEM, RISAB3_VMEM, RISAB4_VMEM })
+    for(auto risab : { RISAB1_VMEM, RISAB2_VMEM, RISAB3_VMEM, RISAB4_VMEM
+#if GK_CM33_ACCESS_RISAB5
+        , RISAB5_VMEM
+#endif
+    })
     {
         for(unsigned int page = 0; page < 32; page++)
         {
@@ -79,11 +87,12 @@ static void sram_setup()
         }
 
         // Give unprivileged (SRAM1) or privileged (SRAM2) read/write access to CIDs 0,1,2
+        //  RISAB5 (RETRAM) is read only if access is enabled
         for(unsigned int cid = 0; cid < 3; cid++)
         {
             risab->CID[cid].PRIVCFGR = (risab == RISAB3_VMEM) ? 0U : 0xffffffffU;
             risab->CID[cid].RDCFGR = 0xffffffffU;
-            risab->CID[cid].WRCFGR = 0xffffffffU;
+            risab->CID[cid].WRCFGR = (risab == RISAB5_VMEM && cid == 2) ? 0U : 0xffffffffU;
         }
     }
 
@@ -481,6 +490,17 @@ static void *cm33_manager_thread(void *)
         if(dk->throttle_calib.analog_dz != input_joy_calib[3].analog_dz)
             dk->throttle_calib.analog_dz = input_joy_calib[3].analog_dz;
 
+        if(oled_to_enable)
+        {
+            cm33_send_cmd(CM33_DK_CMD_OLED_ENABLE);
+            oled_to_enable = false;
+        }
+        if(oled_to_disable)
+        {
+            cm33_send_cmd(CM33_DK_CMD_OLED_DISABLE);
+            oled_to_disable = false;
+        }
+
         // check for messages
         if(dk->rb_paddr)
         {
@@ -584,4 +604,35 @@ int cm33_set_throttle_stick_detent(bool en, int ndetents)
     }
 
     return 0;
+}
+
+int cm33_set_oled(bool en)
+{
+    if(en)
+        oled_to_enable = true;
+    else
+        oled_to_disable = true;
+    return 0;
+}
+
+int cm33_set_oled_scr(int scr_id, bool en)
+{
+    if(scr_id < 0 || scr_id >= GK_OLED_COUNT)
+        return -1;
+    if(en)
+    {
+        dk->oleds_to_enable |= 1u << scr_id;
+    }
+    else
+    {
+        dk->oleds_to_enable &= ~(1u << scr_id);
+    }
+    return 0;
+}
+
+void *cm33_get_oled_buffer(int scr_id)
+{
+    if(scr_id < 0 || scr_id >= GK_OLED_COUNT)
+        return nullptr;
+    return (void *)dk->oled_img[scr_id];
 }

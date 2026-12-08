@@ -46,7 +46,7 @@
 #define GK_MAX_SCREEN_WIDTH         1024
 #define GK_MAX_SCREEN_HEIGHT        768
 #define GK_SCREEN_REFRESH           60
-#define GK_MAX_SCREEN_REFRESH       60
+#define GK_MAX_SCREEN_REFRESH       90
 #define GK_MIN_SCREEN_REFRESH       24
 #define GK_MAX_IRQS                 512
 #define GK_PROCESS_DATA_MAX         1024
@@ -55,13 +55,20 @@
 #define GK_DMABUF_MAXSIZE           0x400000
 #define GK_DMAFENCE_BUSYWAIT_US     1000
 
-#define GK_TLBI_AFTER_TTBR_CHANGE   1
+#define GK_OLED_COUNT               8
+#define GK_OLED_W                   48
+#define GK_OLED_H                   48
+
+/* Set to allow CM33 to access RETRAM so debuggers attached to it can see log messages */
+#define GK_CM33_ACCESS_RISAB5       1
+
+#define GK_TLBI_AFTER_TTBR_CHANGE   0
 
 #define GK_DEBUG_BLOCKING           1
 
 #define GK_LOG_PERSISTENT           0
 #define GK_LOG_RTT                  1
-#define GK_LOG_USB                  0
+#define GK_LOG_USB                  1
 #define GK_LOG_FILE                 1
 
 #define GK_LOG_SIZE                 (64*1024)

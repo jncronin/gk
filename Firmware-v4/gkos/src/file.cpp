@@ -87,3 +87,20 @@ ssize_t File::Read(char *buf, size_t count, int *_errno)
     *_errno = EINVAL;
     return -1;
 }
+
+FileEvent *File::GetEvent(unsigned int)
+{
+    return nullptr;
+}
+
+bool File::GetDefaultEventResp(unsigned int evtype)
+{
+    switch(evtype)
+    {
+        case POLLIN:
+        case POLLOUT:
+            return true;
+        default:
+            return false;
+    }
+}

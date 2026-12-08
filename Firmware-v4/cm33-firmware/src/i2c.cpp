@@ -145,8 +145,9 @@ int I2C::RegisterRead(unsigned int addr, uint8_t reg, void *buf, size_t nbytes, 
 
 int I2C::RegisterRead(unsigned int addr, uint16_t reg, void *buf, size_t nbytes, bool wait)
 {
+    reg = __builtin_bswap16(reg);
     auto ret = Transmit(addr, &reg, 2, nullptr, 0, false, true);
-    if(ret != 1)
+    if(ret != 2)
         return ret;
     return Transmit(addr, buf, nbytes, nullptr, 0, true, false);
 }
@@ -158,7 +159,8 @@ int I2C::RegisterWrite(unsigned int addr, uint8_t reg, const void *buf, size_t n
 
 int I2C::RegisterWrite(unsigned int addr, uint16_t reg, const void *buf, size_t nbytes, bool wait)
 {
-    return Transmit(addr, &reg, 2, (void *)buf, nbytes, false, false) - 1;
+    reg = __builtin_bswap16(reg);
+    return Transmit(addr, &reg, 2, (void *)buf, nbytes, false, false) - 2;
 }
 
 static volatile char *cur_buf_p(void *buf, size_t nbytes,
@@ -240,6 +242,7 @@ int I2C::Transmit(unsigned int addr, void *buf, size_t nbytes,
     unsigned int err = WaitTimeout(wait_flag);
     if(err != wait_flag)
     {
+        //klog("i2c: error in address phase: %08x\n", err);
         return -1;
     }
     else if(is_read)
@@ -308,6 +311,7 @@ int I2C::Transmit(unsigned int addr, void *buf, size_t nbytes,
             err = WaitTimeout(wait_flag);
             if(err != wait_flag)
             {
+                klog("i2c: err: %08x, n_xmit: %u, n_tc_end: %u\n", err, n_xmit, n_tc_end);
                 return -1;
             }
             auto buf_addr = cur_buf_p(buf, nbytes, buf2, nbytes2, n_xmit);

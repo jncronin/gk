@@ -47,7 +47,7 @@ static void *net_thread(void *_params)
                     break;
 
                 case net_msg::net_msg_type::SendSocketData:
-                    m.msg_data.socketdata.sck->SendPendingData();
+                    std::get<Socket *>(m.d)->SendPendingData();
                     break;
 
                 case net_msg::net_msg_type::ArpRequestAndSend:
@@ -55,7 +55,7 @@ static void *net_thread(void *_params)
                     break;
 
                 case net_msg::net_msg_type::HandleWaitingReads:
-                    m.msg_data.ipsck->HandleWaitingReads();
+                    std::get<Socket *>(m.d)->HandleWaitingReads();
                     break;
             }
         }
@@ -91,6 +91,7 @@ int net_ret_to_errno(int ret)
 
 int init_pbufs();
 int init_wifi();
+int init_dns();
 
 bool init_net()
 {
@@ -104,6 +105,11 @@ bool init_net()
         klog("net: init_wifi() failed\n");
         return false;
     }
+    if(init_dns() != 0)
+    {
+        klog("net: init_dns() failed\n");
+        return false;
+    }
 
     p_net = Process::Create("net", true, p_kernel);
     Schedule(Thread::Create("net", net_thread, nullptr, true, GK_PRIORITY_NORMAL, p_net));
@@ -113,18 +119,16 @@ bool init_net()
 
 static void handle_inject_packet(const net_msg &m)
 {
-    auto ret = net_handle_ethernet_packet(m.msg_data.packet.buf,
-        m.msg_data.packet.iface);
-    if(m.msg_data.packet.release_packet && ret != NET_KEEPPACKET)
-        net_deallocate_pbuf(m.msg_data.packet.buf);
+    auto &pr = std::get<net_msg::packet_t>(m.d);
+    auto ret = net_handle_ethernet_packet(pr.buf, pr.iface);
+    if(pr.release_packet && ret != NET_KEEPPACKET)
+        net_deallocate_pbuf(pr.buf);
 }
 
 static void handle_send_packet(const net_msg &m)
 {
-    m.msg_data.packet.iface->SendEthernetPacket(m.msg_data.packet.buf,
-        m.msg_data.packet.dest,
-        m.msg_data.packet.ethertype,
-        m.msg_data.packet.release_packet);
+    auto &pr = std::get<net_msg::packet_t>(m.d);
+    pr.iface->SendEthernetPacket(pr.buf, pr.dest, pr.ethertype, pr.release_packet);
 }
 
 void net_arp_handle_timeouts();

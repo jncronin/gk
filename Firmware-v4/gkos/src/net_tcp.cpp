@@ -15,9 +15,9 @@
 #define FLAG_ECE    0x40
 #define FLAG_CWR    0x80
 
-SRAM4_DATA static std::unordered_map<sockaddr_in, TCPSocket *> bound_tcp_sockets;
-SRAM4_DATA static std::unordered_map<sockaddr_in, TCPSocket *> listening_sockets;
-SRAM4_DATA static std::unordered_map<sockaddr_pair, TCPSocket *> connected_sockets;
+SRAM4_DATA static std::unordered_map<sockaddr_in, std::weak_ptr<TCPSocket>> bound_tcp_sockets;
+SRAM4_DATA static std::unordered_map<sockaddr_in, std::weak_ptr<TCPSocket>> listening_sockets;
+SRAM4_DATA static std::unordered_map<sockaddr_pair, std::weak_ptr<TCPSocket>> connected_sockets;
 SRAM4_DATA static Spinlock s_tcp;
 
 NET_DATA static char tcp_opts[] = {
@@ -62,7 +62,7 @@ int net_handle_tcp_packet(const IP4Packet &pkt)
     pkt.contents->AdjustStart(hlen);
 
     // find a listening or connected socket
-    TCPSocket *sck = nullptr;
+    std::shared_ptr<TCPSocket> sck = nullptr;
 
     {
         CriticalGuard cg(s_tcp);
@@ -77,7 +77,7 @@ int net_handle_tcp_packet(const IP4Packet &pkt)
             }
             if(fval != connected_sockets.end())
             {
-                sck = fval->second;
+                sck = fval->second.lock();
             }
         }
         if(!sck)
@@ -92,7 +92,7 @@ int net_handle_tcp_packet(const IP4Packet &pkt)
             }
             if(fval != listening_sockets.end())
             {
-                sck = fval->second;
+                sck = fval->second.lock();
             }
             else if(flags & FLAG_SYN)
             {
@@ -125,7 +125,7 @@ static void net_tcp_send_empty_msg(const IP4Addr &dest, uint16_t port,
     if(route_ret != NET_OK)
         return;
     
-    auto pbuf = net_allocate_pbuf(0);
+    auto pbuf = net_allocate_pbuf(0, NET_PBUF_POOL_SENDDATA);
     if(!pbuf)
         return;
 
@@ -172,7 +172,7 @@ int TCPSocket::handle_closed(bool orderly)
         auto iter = connected_sockets.begin();
         while(iter != connected_sockets.end())
         {
-            if(iter->second == this)
+            if(iter->second.lock().get() == this)
             {
                 iter = connected_sockets.erase(iter);
             }
@@ -223,7 +223,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                 peer_seq_start = seq_id;
                 my_seq_start = rand();
 
-                auto pbuf = net_allocate_pbuf(0);
+                auto pbuf = net_allocate_pbuf(0, NET_PBUF_POOL_SENDDATA);
                 if(!pbuf)
                 {
                     return NET_NOMEM;
@@ -268,8 +268,16 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                     if(accept_t)
                     {
                         auto caccept_t = accept_t;
+                        auto caccept_from = accept_from;
+                        auto caccept_fromlen = accept_fromlen;
                         accept_t = nullptr;
-                        return PairConnectAccept(std::move(par), caccept_t, (int *)&accept_t->ss_p.ival2, true);
+                        accept_from = nullptr;
+                        accept_fromlen = nullptr;
+                        ret = PairConnectAccept(std::move(par), caccept_t, (int *)&accept_t->ss_p.ival2, true,
+                            caccept_from, caccept_fromlen);
+                        if(pending_accept_queue.empty())
+                            ev_in.Signal(false);
+                        return ret;
                     }
                     else
                     {
@@ -278,6 +286,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                         {
                             return NET_NOMEM;
                         }
+                        ev_in.Signal();
                         return NET_OK;
                     }
                 }
@@ -293,6 +302,10 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                 // For now, silently drop out-of-order packets.  Eventually, store their packets somewhere
                 //  and realign later
                 // handle wraparound
+                /*klog("net: tcp packet received %u - %u, expect %u\n",
+                    seq_id - peer_seq_start,
+                    seq_id + buf->GetSize() - peer_seq_start,
+                    n_data_received); */
                 auto seq_discrepancy = static_cast<int32_t>((peer_seq_start + n_data_received) - seq_id);
                 if(seq_discrepancy >= 0)
                 {
@@ -307,13 +320,30 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                         if(recv_packets.Write(rp))
                         {
                             n_data_received += buf->GetSize();
+                            //klog("net: tcp received packet of size %zu\n", buf->GetSize());
 
                             HandleWaitingReads();
                             ret = NET_KEEPPACKET;
+
+                            if(!recv_packets.empty())
+                            {
+                                ev_in.Signal();
+                            }
                         }
+                        else
+                        {
+                            klog("net: dropped packet of size %zu as recv_packets overflowed\n",
+                                buf->GetSize());
+                        }
+                    }
+                    else
+                    {
+                        klog("net: dropped out of order packet of size %zu\n",
+                            buf->GetSize());
                     }
 
                     // send ack
+                    klog("net: tcp packet acknowledge %u\n", n_data_received);
                     net_tcp_send_empty_msg(src, src_port, my_seq_start + n_data_sent,
                         peer_seq_start + n_data_received, dest, dest_port, FLAG_ACK,
                         get_wnd_size());
@@ -337,6 +367,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
             if(flags & FLAG_RST)
             {
                 // peer has given up, close socket
+                ev_err.Signal();
                 handle_rst();
             }
             if(flags & FLAG_FIN)
@@ -349,6 +380,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                 state = tcp_socket_state_t::LastAck;
                 n_data_sent++;
                 ms_fin_sent = clock_cur_ms();
+                ev_hup.Signal();
             }
             break;
 
@@ -438,7 +470,7 @@ int TCPSocket::CloseAsync(int *_errno)
         auto iter = listening_sockets.begin();
         while(iter != listening_sockets.end())
         {
-            if(iter->second == this)
+            if(iter->second.lock().get() == this)
             {
                 iter = listening_sockets.erase(iter);
             }
@@ -456,7 +488,8 @@ int TCPSocket::CloseAsync(int *_errno)
         auto iter = bound_tcp_sockets.begin();
         while(iter != bound_tcp_sockets.end())
         {
-            if(iter->second == this)
+            auto pbsck = iter->second.lock();
+            if(!pbsck || pbsck.get() == this)
             {
                 iter = bound_tcp_sockets.erase(iter);
             }
@@ -495,14 +528,16 @@ int TCPSocket::BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno)
         {
             sockaddr_in any_addr = saddr;
             any_addr.sin_addr.s_addr = 0;
-            if(bound_tcp_sockets.find(any_addr) != bound_tcp_sockets.end())
+            auto iter_any = bound_tcp_sockets.find(any_addr);
+            if(iter_any != bound_tcp_sockets.end() && iter_any->second.lock())
             {
                 *_errno = EADDRINUSE;
                 klog("tcp: cannot bind: IPADDR_ANY bound for %u\n", ntohs(saddr.sin_port));
                 return -1;
             }
         }
-        if(bound_tcp_sockets.find(saddr) != bound_tcp_sockets.end())
+        auto iter = bound_tcp_sockets.find(saddr);
+        if(iter != bound_tcp_sockets.end() && iter->second.lock())
         {
             // already bound
             // TODO: handle REUSEADDR/REUSEPORT
@@ -517,7 +552,7 @@ int TCPSocket::BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno)
             ntohs(saddr.sin_port), p ? p->name.c_str() : "UNKNOWN PROCESS");
 
         state = Closed;
-        bound_tcp_sockets[saddr] = this;
+        bound_tcp_sockets[saddr] = std::static_pointer_cast<TCPSocket>(shared_from_this());
         bound_addr = saddr.sin_addr.s_addr;
 
         return 0;
@@ -546,26 +581,25 @@ int TCPSocket::ListenAsync(int backlog, int *_errno)
     
     {
         CriticalGuard cg(s_tcp);
-        listening_sockets[saddr] = this;
+        listening_sockets[saddr] = std::static_pointer_cast<TCPSocket>(shared_from_this());
     }
 
     return NET_OK;
 }
 
 int TCPSocket::PairConnectAccept(const pending_accept_req &req,
-            Thread *t, int *_errno, bool is_async)
+            Thread *t, int *_errno, bool is_async, sockaddr *from, socklen_t *fromlen)
 {
     // This can be called either from the tcpip thread or the application thread
     // We have the spinlock in either case
     int __errno;
     int ret;
-    TCPSocket *nsck;
     auto p = ProcessList.Get(t->p).v;
     sockaddr_pair sp;
     int fildes;
 
     // Create new socket
-    nsck = new TCPSocket();
+    auto nsck = TCPSocket::MakeSocket();
     if(!nsck)
     {
         __errno = ENOMEM;
@@ -582,6 +616,7 @@ int TCPSocket::PairConnectAccept(const pending_accept_req &req,
     nsck->state = Established;
     nsck->peer_addr = req.from.sin_addr.s_addr;
     nsck->peer_port = req.from.sin_port;
+    nsck->ev_out.Signal();
 
     // Register with fildes
     {
@@ -616,8 +651,14 @@ int TCPSocket::PairConnectAccept(const pending_accept_req &req,
         connected_sockets[sp] = nsck;
     }
 
-    // return success
+    // report who connected
+    if(from && fromlen)
+    {
+        memcpy(from, &req.from, *fromlen);
+        *fromlen = sizeof(req.from);
+    }
 
+    // return success
     if(is_async)
     {
         t->ss_p.ival1 = fildes;
@@ -671,7 +712,7 @@ int TCPSocket::RecvFromAsync(void *buf, size_t len, int flags,
     {
         net_msg msg;
         msg.msg_type = net_msg::net_msg_type::HandleWaitingReads;
-        msg.msg_data.ipsck = this;
+        msg.d = this;
         net_queue_msg(msg);
         return -2;
     }
@@ -680,15 +721,39 @@ int TCPSocket::RecvFromAsync(void *buf, size_t len, int flags,
 int TCPSocket::SendToAsync(const void *buf, size_t len, int flags,
     const struct sockaddr *dest_addr, socklen_t addrlen, int *_errno)
 {
+    ThreadDeletionPreventionGuard tdpg;
+    // copy the data to kernel space so it can be accessed by net thread
+    SocketData sd;
+    if(dest_addr && addrlen)
+    {
+        addrlen = std::min(addrlen, (socklen_t)sizeof(sd.other));
+        memcpy(&sd.other, dest_addr, addrlen);
+        sd.other_len = addrlen;
+    }
+    else
+    {
+        sd.other_len = 0;
+    }
+
+    // split the data into packets
+    sd.Packetize(buf, len, NET_TCP_MAX_PACKET);
+
+    if(sd.d.empty())
+    {
+        // out of space
+        *_errno = EWOULDBLOCK;
+        return -1;
+    }
+
+    // send data to net thread
     net_msg msg;
     msg.msg_type = net_msg::net_msg_type::TCPSendBuffer;
-    msg.msg_data.tcpsend.buf = (char *)buf;
-    msg.msg_data.tcpsend.n = len;
-    msg.msg_data.tcpsend.flags = flags;
-    msg.msg_data.tcpsend.dest_addr = (sockaddr_in *)dest_addr;
-    msg.msg_data.tcpsend.addrlen = addrlen;
-    msg.msg_data.tcpsend.t = GetCurrentThreadForCore();
-    msg.msg_data.tcpsend.sck = this;
+    msg.d = net_msg::senddata_t {
+        .flags = flags,
+        .t = GetCurrentThreadForCore(),
+        .sck = this,
+        .sd = sd
+    };
 
     auto qret = net_queue_msg(msg);
     if(qret != NET_OK)
@@ -721,12 +786,18 @@ int TCPSocket::AcceptAsync(sockaddr *sockaddr, socklen_t *addrlen, int *_errno)
         pending_accept_req par;
         if(pending_accept_queue.Read(&par))
         {
-            return PairConnectAccept(std::move(par), GetCurrentThreadForCore(), _errno, false);
+            auto ret = PairConnectAccept(std::move(par), GetCurrentThreadForCore(), _errno, false,
+                sockaddr, addrlen);
+            if(pending_accept_queue.empty())
+                ev_in.Signal(false);
+            return ret;
         }
         else
         {
             // no pending accepts, block
             accept_t = GetCurrentThreadForCore();
+            accept_from = sockaddr;
+            accept_fromlen = addrlen;
             return -2;
         }
     }
@@ -739,7 +810,7 @@ bool TCPSocket::SendToInt(const net_msg &m)
     
     CriticalGuard cg(sl);
 
-    const auto &msg = m.msg_data.tcpsend;
+    auto &msg = std::get<net_msg::senddata_t>(m.d);
 
     if(state != Established)
     {
@@ -749,45 +820,17 @@ bool TCPSocket::SendToInt(const net_msg &m)
         return false;
     }
 
-    // split into packets
+    // send each individual packet
     unsigned int n_sent = 0;
-    while(n_sent < msg.n)
+    for(auto &pkt : msg.sd.d)
     {
-        unsigned int n_left = msg.n - n_sent;
-        unsigned int n_packet = std::min(n_left, 1460U);
-
-        auto pbuf = net_allocate_pbuf(n_packet);
-        if(!pbuf)
-        {
-            // deferred return
-            if(n_sent)
-            {
-                msg.t->ss_p.uval1 = n_sent;
-                msg.t->ss.Signal();
-            }
-            else
-            {
-                msg.t->ss_p.ival1 = -1;
-                msg.t->ss_p.ival2 = ENOMEM;
-                msg.t->ss.Signal();
-            }
-            return false;
-        }
-
-        // copy data to packet
-        auto data = pbuf->Ptr(0);
-
-        {
-            //SharedMemoryGuard(&msg.buf[n_sent], n_packet, true, false);
-            memcpy(data, &msg.buf[n_sent], n_packet);
-        }
-
         auto seq_id = my_seq_start + n_data_sent;
-        auto cur_wnd_size = net_pbuf_nfree();
+        auto cur_wnd_size = net_pbuf_nfree(NET_PBUF_POOL_SENDDATA);
         cur_wnd_size = (cur_wnd_size < 4) ? 0UL : (cur_wnd_size - 4UL);    // leave us some space
         cur_wnd_size *= NET_MAX_PACKET_SIZE;
         cur_wnd_size = std::min(cur_wnd_size, 64000UL);
-        auto sret = net_tcp_decorate_packet(pbuf, peer_addr, peer_port,
+        auto pkt_size = pkt->GetSize();
+        auto sret = net_tcp_decorate_packet(pkt, peer_addr, peer_port,
             bound_addr, port, seq_id, peer_seq_start + n_data_received, FLAG_ACK,
             nullptr, 0,  cur_wnd_size, false, nullptr);
         if(sret)
@@ -795,14 +838,14 @@ bool TCPSocket::SendToInt(const net_msg &m)
             // store reference to buffer in timeout list
             tcp_sent_packet sp;
             sp.ms = clock_cur_ms();
-            sp.buf = pbuf;
+            sp.buf = pkt;
             sp.sck = this;
             sp.seq_id = seq_id;
             sp.ntimeouts = 0;
             sent_packets[seq_id] = sp;
 
-            n_data_sent += n_packet;
-            n_sent += n_packet;
+            n_data_sent += pkt_size;
+            n_sent += pkt_size;
         }
         else
         {
@@ -818,7 +861,7 @@ bool TCPSocket::SendToInt(const net_msg &m)
                 msg.t->ss_p.ival2 = EFAULT;
                 msg.t->ss.Signal();
             }
-            net_deallocate_pbuf(pbuf);
+            net_deallocate_pbuf(pkt);
             return false;
         }
     }
@@ -831,7 +874,7 @@ bool TCPSocket::SendToInt(const net_msg &m)
 
 void net_tcp_handle_sendto(const net_msg &m)
 {
-    m.msg_data.tcpsend.sck->SendToInt(m);
+    std::get<net_msg::senddata_t>(m.d).sck->SendToInt(m);
 }
 
 bool net_tcp_decorate_packet(pbuf_t buf,
@@ -937,7 +980,7 @@ static uint64_t calc_timeout(uint64_t start, int ntout)
 
 static uint16_t get_wnd_size()
 {
-    auto cur_wnd_size = net_pbuf_nfree();
+    auto cur_wnd_size = net_pbuf_nfree(NET_PBUF_POOL_SENDDATA);
     cur_wnd_size = std::max(0UL, cur_wnd_size - 4);    // leave us some space
     cur_wnd_size *= PBUF_SIZE - NET_SIZE_TCP;
     cur_wnd_size = std::min(cur_wnd_size, 64000UL);
@@ -950,11 +993,13 @@ void net_tcp_handle_timeouts()
 
     for(auto &cs : connected_sockets)
     {
-        if(cs.second->state != TCPSocket::Established)
+        auto sck = cs.second.lock();
+        if(!sck)
             continue;
         
-        auto sck = cs.second;
-
+        if(sck->state != TCPSocket::Established)
+            continue;
+        
         CriticalGuard cg2(sck->sl);
         
         auto iter = sck->sent_packets.begin();
@@ -989,4 +1034,9 @@ void net_tcp_handle_timeouts()
             iter++;
         }
     }
+}
+
+std::shared_ptr<TCPSocket> TCPSocket::MakeSocket()
+{
+    return std::shared_ptr<TCPSocket>(new TCPSocket());
 }

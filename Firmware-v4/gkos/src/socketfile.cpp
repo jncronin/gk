@@ -2,7 +2,7 @@
 #include <errno.h>
 #include "osnet.h"
 
-SocketFile::SocketFile(Socket *_sck)
+SocketFile::SocketFile(std::shared_ptr<Socket> _sck)
 {
     sck = _sck;
     type = FileType::FT_Socket;
@@ -35,7 +35,6 @@ int SocketFile::Close2(int *_errno)
     // delete underlying socket structure
     if(sck)
     {
-        delete sck;
         sck = nullptr;
     }
     return 0;
@@ -51,4 +50,21 @@ int SocketFile::Accept(void *addr, unsigned int *addrlen, int *_errno)
 {
     *_errno = ENOTSUP;
     return -1;
+}
+
+FileEvent *SocketFile::GetEvent(unsigned int evtype)
+{
+    switch(evtype)
+    {
+        case POLLIN:
+            return &sck->ev_in;
+        case POLLOUT:
+            return &sck->ev_out;
+        case POLLERR:
+            return &sck->ev_err;
+        case POLLHUP:
+            return &sck->ev_hup;
+        default:
+            return nullptr;
+    }
 }

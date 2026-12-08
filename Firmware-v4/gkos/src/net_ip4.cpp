@@ -38,6 +38,8 @@ int net_handle_ip4_packet(const EthernetPacket &epkt)
     [[maybe_unused]] auto total_len = ntohs(*reinterpret_cast<const uint16_t *>(&buf[2]));
     auto ihl = buf[0] & 0xf;
     auto header_len = static_cast<uint16_t>(ihl * 4);
+    [[maybe_unused]] auto frag_offset = (ntohs(*reinterpret_cast<const uint16_t *>(&buf[6])) & 0x1fffu) * 8;
+
 
     // checksum
     auto csum_calc = net_ip_complete_checksum(net_ip_calc_checksum(buf, header_len));
@@ -103,6 +105,20 @@ int net_handle_ip4_packet(const EthernetPacket &epkt)
     
     if(!is_us)
         return NET_NOTUS;
+
+    if(total_len > epkt.contents->GetSize())
+    {
+        klog("net: ip: total_len: %u > packet size: %zu\n", total_len, epkt.contents->GetSize());
+    }
+    if(frag_offset)
+    {
+        klog("net: ip: frag_offset not zero: %u\n", frag_offset);
+    }
+    if(total_len < epkt.contents->GetSize())
+    {
+        // handle packets with padding
+        epkt.contents->SetSize(total_len);
+    }
 
     epkt.contents->AdjustStart(header_len);
     
@@ -200,34 +216,38 @@ int net_set_ip_address(const IP4Address &addr)
 {
     net_msg m;
     m.msg_type = net_msg::net_msg_type::SetIPAddress;
-    m.msg_data.ipaddr = addr;
+    m.d = addr;
     return net_queue_msg(m);
 }
 
 void net_ip_handle_set_ip_address(const net_msg &m)
 {
     CriticalGuard cg(s_ips);
-    ourips.push_back(m.msg_data.ipaddr);
+    auto ipr = std::get<IP4Address>(m.d);
+    ourips.push_back(ipr);
     cg.unlock();
 
-    m.msg_data.ipaddr.iface->SendMessage({ .msg_type = netiface_msg::netiface_msg_type::IPAssigned,
-        .addr = m.msg_data.ipaddr.addr });
+    ipr.iface->SendMessage({ .msg_type = netiface_msg::netiface_msg_type::IPAssigned,
+        .addr = ipr.addr });
 }
 
 int net_delete_ip_address_for_iface(const NetInterface *iface)
 {
     net_msg m;
     m.msg_type = net_msg::net_msg_type::DeleteIPAddressForIface;
-    m.msg_data.ipaddr.iface = (NetInterface *)iface;
+    IP4Address ip4addr;
+    ip4addr.iface = (NetInterface *)iface;
+    m.d = ip4addr;
     return net_queue_msg(m);
 }
 
 void net_ip_handle_delete_ip_address_for_iface(const net_msg &m)
 {
     CriticalGuard cg(s_ips);
+    auto iface = std::get<IP4Address>(m.d).iface;
     for(auto iter = ourips.begin(); iter != ourips.end();)
     {
-        if(iter->iface == m.msg_data.ipaddr.iface)
+        if(iter->iface == iface)
             iter = ourips.erase(iter);
         else
             iter++;
@@ -337,10 +357,12 @@ int net_ip_get_hardware_address_and_send(pbuf_t buf,
         // send arp request with promise to send
         net_msg msg;
         msg.msg_type = net_msg::net_msg_type::ArpRequestAndSend;
-        msg.msg_data.arp_request.addr = actdest;
-        msg.msg_data.arp_request.buf = buf;
-        msg.msg_data.arp_request.iface = route->addr.iface;
-        msg.msg_data.arp_request.release_buffer = release_buffer;
+        msg.d = net_msg::arp_request_t {
+            .buf = buf,
+            .iface = route->addr.iface,
+            .addr = actdest,
+            .release_buffer = release_buffer
+        };
 
         klog("net: arp request sent for %s, queueing message of length %u\n",
             actdest.ToString().c_str(), buf->GetSize());
@@ -472,12 +494,12 @@ void IP4Socket::HandleWaitingReads()
         IP4Addr from;
         uint16_t from_port;
 
-        recv_packet rp;
+        recv_packet * rp;
         while(recv_packets.Peek(&rp))
         {
-            auto pkt_size = rp.buf->GetSize() - rp.rptr;
+            auto pkt_size = rp->buf->GetSize() - rp->rptr;
             auto buf_addr = &reinterpret_cast<char *>(rwt.buf)[nread];
-            auto pkt_addr = rp.buf->Ptr(rp.rptr);
+            auto pkt_addr = rp->buf->Ptr(rp->rptr);
             auto buf_size = rwt.n - nread;
 
             auto to_read = std::min(pkt_size, buf_size);
@@ -487,15 +509,15 @@ void IP4Socket::HandleWaitingReads()
                 memcpy(buf_addr, pkt_addr, to_read);
             }
 
-            from = rp.from;
-            from_port = rp.from_port;
+            from = rp->from;
+            from_port = rp->from_port;
 
-            rp.rptr += to_read;
-            if(rp.rptr >= rp.buf->GetSize())
+            rp->rptr += to_read;
+            if(rp->rptr >= rp->buf->GetSize())
             {
                 // can remove buf
-                net_deallocate_pbuf(rp.buf);
-                recv_packets.Read(&rp);
+                net_deallocate_pbuf(rp->buf);
+                recv_packets.Pop();
             }
 
             nread += to_read;
@@ -524,11 +546,16 @@ void IP4Socket::HandleWaitingReads()
                 *rwt.addrlen = sizeof(sockaddr_in);
             }
 
+            klog("net: transfer read packet of size %zu to process\n", nread);
+
             rwt.t->ss_p.uval1 = nread;
             rwt.t->ss.Signal();
 
             // remove this request
-            read_waiting_threads.Read(&rwt);
+            read_waiting_threads.Pop();
         }
     }
+
+    if(recv_packets.empty())
+        ev_in.Signal(false);
 }

@@ -93,9 +93,7 @@ int net_inject_ethernet_packet(pbuf_t buf, NetInterface *iface)
     // add packet to a queue for service by the net thread
     net_msg m;
     m.msg_type = net_msg::net_msg_type::InjectPacket;
-    m.msg_data.packet.buf = buf;
-    m.msg_data.packet.iface = iface;
-    m.msg_data.packet.release_packet = true;
+    m.d = net_msg::packet_t { .buf = buf, .iface = iface, .release_packet = true };
 
     return net_queue_msg(m);
 }

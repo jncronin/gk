@@ -1,7 +1,7 @@
+#include "osnet.h"
 #include "cy_network_buffer.h"
 #include "logger.h"
 #include <cstdlib>
-#include "osnet.h"
 #include "whd_wifi_api.h"
 
 const size_t cy_header = NET_SIZE_ETHERNET_HEADER + NET_SIZE_WIFI_HEADER;
@@ -10,7 +10,10 @@ const size_t cy_footer = NET_SIZE_ETHERNET_FOOTER;
 whd_result_t cy_host_buffer_get(whd_buffer_t* buffer, whd_buffer_dir_t direction,
                                 uint16_t size, uint32_t timeout_ms)
 {
-    auto pbuf = net_allocate_pbuf(size, cy_header);
+    auto pbuf = net_allocate_pbuf(size,
+        (direction == whd_buffer_dir_t::WHD_NETWORK_RX) ? NET_PBUF_POOL_READDATA :
+            NET_PBUF_POOL_SENDDATA,
+        cy_header);
     if(!pbuf)
     {
         return WHD_MALLOC_FAILURE;

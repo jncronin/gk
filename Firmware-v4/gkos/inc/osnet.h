@@ -7,12 +7,16 @@
 #include <queue>
 #include <map>
 #include <vector>
+#include <variant>
+#include <cstdlib>
 
 #include "osmutex.h"
 #include "osringbuffer.h"
 #include "_netinet_in.h"
 #include "osqueue.h"
 #include "osnet_onconnect.h"
+#include "osfile.h"
+#include "thread.h"
 
 //#include <driver/include/m2m_types.h>
 
@@ -72,7 +76,7 @@ class PBuf
         int SetSize(size_t new_size);
         int AddReference();
 
-        friend PBuf *net_allocate_pbuf(size_t n, size_t offset);
+        friend PBuf *net_allocate_pbuf(size_t n, unsigned int pool, size_t offset);
         friend void net_deallocate_pbuf(PBuf *);
 };
 
@@ -287,6 +291,20 @@ class Socket;
 class UDPSocket;
 class TCPSocket;
 class IP4Socket;
+
+class SocketData
+{
+    public:
+        sockaddr other;
+        socklen_t other_len;
+
+        std::vector<pbuf_t> d;
+
+        ssize_t Packetize(const void *buf, size_t n, size_t maxpacket);
+        ssize_t Unpacketize(void *buf, size_t n) const;
+        int Free();
+};
+
 // messages to be processed by net server
 struct net_msg
 {
@@ -305,60 +323,42 @@ struct net_msg
 
     net_msg_type msg_type;
 
-    union 
+    struct packet_t
     {
-        struct packet_t
-        {
-            pbuf_t buf;
-            NetInterface *iface;
-            uint16_t ethertype;
-            HwAddr dest;
-            bool release_packet;
-        } packet;
-        struct arp_request_t
-        {
-            pbuf_t buf;
-            NetInterface *iface;
-            IP4Addr addr;
-            bool release_buffer;
-        } arp_request;
-        struct socketdata_t
-        {
-            Socket *sck;
-        } socketdata;
-        struct udprecvdgram_t
-        {
-            char *buf;
-            size_t n;
-            int flags;
-            sockaddr_in *src_addr;
-            socklen_t *addrlen;
-            Thread *t;
-            UDPSocket *sck;
-        } udprecv;
-        struct udpsenddgram_t
-        {
-            const char *buf;
-            size_t n;
-            int flags;
-            sockaddr_in *dest_addr;
-            socklen_t addrlen;
-            Thread *t;
-            UDPSocket *sck;
-        } udpsend;
-        struct tcpsend_t
-        {
-            const char *buf;
-            size_t n;
-            int flags;
-            sockaddr_in *dest_addr;
-            socklen_t addrlen;
-            Thread *t;
-            TCPSocket *sck;
-        } tcpsend;
-        IP4Address ipaddr;
-        IP4Socket *ipsck;
-    } msg_data;
+        pbuf_t buf;
+        NetInterface *iface;
+        uint16_t ethertype;
+        HwAddr dest;
+        bool release_packet;
+    };
+    struct arp_request_t
+    {
+        pbuf_t buf;
+        NetInterface *iface;
+        IP4Addr addr;
+        bool release_buffer;
+    };
+    struct recvdata_t
+    {
+        int flags;
+        Thread *t;
+        Socket *sck;
+        SocketData *sd;
+    };
+    struct senddata_t
+    {
+        int flags;
+        Thread *t;
+        Socket *sck;
+        SocketData sd;
+    };
+
+    std::variant<packet_t,
+        arp_request_t,
+        recvdata_t,
+        senddata_t,
+        IP4Address,
+        Socket *> d;
 };
 
 // error list
@@ -394,15 +394,26 @@ struct net_msg
 #define NET_SIZE_TCP_OFFSET             (NET_SIZE_TCP_HEADER + NET_SIZE_IP_OFFSET)
 #define NET_SIZE_UDP_OFFSET             (NET_SIZE_UDP_HEADER + NET_SIZE_IP_OFFSET)
 
+#define NET_MTU                         1500U
+#define NET_TCP_MAX_PACKET              (NET_MTU - NET_SIZE_TCP_HEADER - NET_SIZE_IP_HEADER)
+#define NET_UDP_MAX_PACKET              (NET_MTU - NET_SIZE_UDP_HEADER - NET_SIZE_IP_HEADER)
+
 bool init_net();
 void *net_telnet_thread(void *p);
 void *net_dhcpd_thread(void *p);
 
+#define NET_PBUF_POOL_READDATA      0
+#define NET_PBUF_POOL_SENDDATA      1
+
+#define NET_PBUF_POOL_COUNT         2
+
 int net_inject_ethernet_packet(pbuf_t buf, NetInterface *iface);
-pbuf_t net_allocate_pbuf(size_t len, size_t offset = NET_SIZE_ETHERNET_HEADER + NET_SIZE_WIFI_HEADER +
+
+pbuf_t net_allocate_pbuf(size_t len, unsigned int pool,
+    size_t offset = NET_SIZE_ETHERNET_HEADER + NET_SIZE_WIFI_HEADER +
     NET_SIZE_IP_HEADER + NET_SIZE_TCP_HEADER);
 void net_deallocate_pbuf(pbuf_t buf);
-size_t net_pbuf_nfree();
+size_t net_pbuf_nfree(unsigned int pool);
 
 int net_ethernet_decorate_packet(pbuf_t buf, const HwAddr &src, const HwAddr &dest,
     uint16_t ethertype, bool add_crc = true);
@@ -459,10 +470,18 @@ struct recv_packet
     uint16_t from_port;
 };
 
-class Socket
+class Socket : public std::enable_shared_from_this<Socket>
 {
+    protected:
+        Socket() = default;
+
     public:
         Spinlock sl;
+
+        FileEvent ev_in = FileEvent(POLLIN);
+        FileEvent ev_out = FileEvent(POLLOUT);
+        FileEvent ev_hup = FileEvent(POLLHUP);
+        FileEvent ev_err = FileEvent(POLLERR);
 
         RingBuffer<recv_packet, 64> recv_packets;
         
@@ -483,6 +502,7 @@ class Socket
         virtual int AcceptAsync(sockaddr *addr, socklen_t *addrlen, int *_errno);
         virtual int CloseAsync(int *_errno);
         virtual void HandleWaitingReads();
+        virtual bool SendToInt(const net_msg &m);
 
         bool thread_is_blocking_for_recv = false;
         SimpleSignal *blocking_thread_signal = nullptr;
@@ -493,12 +513,12 @@ class Socket
 class IP4Socket : public Socket
 {
     protected:
+        IP4Socket(bool _is_dgram) : is_dgram(_is_dgram) {}
 
     public:
-        IP4Socket(bool _is_dgram) : is_dgram(_is_dgram) {}
         
-        IP4Addr bound_addr;
-        uint16_t port;
+        IP4Addr bound_addr = IP4Addr(0U);
+        uint16_t port = 0;
         bool is_dgram;
 
         struct read_waiting_thread
@@ -536,12 +556,15 @@ class TCPSocket : public IP4Socket
         };
         RingBuffer<pending_accept_req, 64> pending_accept_queue;
         Thread *accept_t = nullptr;
+        sockaddr *accept_from = nullptr;
+        socklen_t *accept_fromlen = nullptr;
         Thread *close_t = nullptr;
 
         int backlog_max;
 
         int PairConnectAccept(const pending_accept_req &req,
-            Thread *t, int *_errno, bool is_async);
+            Thread *t, int *_errno, bool is_async,
+            sockaddr *from, socklen_t *fromlen);
 
         int handle_rst();
         int handle_closed(bool orderly);
@@ -550,9 +573,10 @@ class TCPSocket : public IP4Socket
         std::map<size_t, tcp_sent_packet> sent_packets;
 
         friend void net_tcp_handle_timeouts();
+        TCPSocket() : IP4Socket(false) {}
 
     public:
-        TCPSocket() : IP4Socket(false) {}
+        static std::shared_ptr<TCPSocket> MakeSocket();
 
         enum tcp_socket_state_t
         {
@@ -605,8 +629,11 @@ class TCPSocket : public IP4Socket
 class net_msg;
 class UDPSocket : public IP4Socket
 {
-    public:
+    protected:
         UDPSocket() : IP4Socket(true) {}
+
+    public:
+        static std::shared_ptr<UDPSocket> MakeSocket();
 
         int BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno);
         int RecvFromAsync(void *buf, size_t len, int flags,
@@ -792,5 +819,7 @@ struct net_ntpc_thread_params
 };
 
 void *net_ntpc_thread(void *p);
+
+std::vector<IP4Addr> net_dns_lookup(const std::string &host);
 
 #endif

@@ -97,7 +97,7 @@ int net_handle_arp_packet(const EthernetPacket &pkt)
         else if(oper == 1 && ip_target == net_ip_get_address(pkt.iface))
         {
             // build reply packet
-            auto pbuf = net_allocate_pbuf(28);
+            auto pbuf = net_allocate_pbuf(28, NET_PBUF_POOL_SENDDATA);
             if(!pbuf)
             {
                 return NET_NOMEM;
@@ -146,16 +146,17 @@ void net_arp_handle_request_and_send(const net_msg &m)
     // check we haven't received a result in the meantime
     CriticalGuard cg(s_arp);
     HwAddr ret;
-    if(net_ip_get_hardware_address_int(m.msg_data.arp_request.addr, &ret) == NET_OK)
+    auto &arpr = std::get<net_msg::arp_request_t>(m.d);
+    if(net_ip_get_hardware_address_int(arpr.addr, &ret) == NET_OK)
     {
         cg.~CriticalGuard();        // release the guard here because sending may take some time
-        m.msg_data.arp_request.iface->SendEthernetPacket(m.msg_data.arp_request.buf,
-            ret, IPPROTO_IP, m.msg_data.arp_request.release_buffer);
+        arpr.iface->SendEthernetPacket(arpr.buf,
+            ret, IPPROTO_IP, arpr.release_buffer);
         return;
     }
 
     // build ARP request
-    auto pbuf = net_allocate_pbuf(28);
+    auto pbuf = net_allocate_pbuf(28, NET_PBUF_POOL_SENDDATA);
     if(!pbuf)
     {
         return;
@@ -167,23 +168,23 @@ void net_arp_handle_request_and_send(const net_msg &m)
     data[4] = 6;
     data[5] = 4;
     *reinterpret_cast<uint16_t *>(&data[6]) = htons(1);    // request
-    memcpy(&data[8], m.msg_data.arp_request.iface->GetHwAddr().get(), 6);
-    *reinterpret_cast<uint32_t *>(&data[14]) = net_ip_get_address(m.msg_data.arp_request.iface);
+    memcpy(&data[8], arpr.iface->GetHwAddr().get(), 6);
+    *reinterpret_cast<uint32_t *>(&data[14]) = net_ip_get_address(arpr.iface);
     memset(&data[18], 0, 6);
-    *reinterpret_cast<uint32_t *>(&data[24]) = m.msg_data.arp_request.addr;
+    *reinterpret_cast<uint32_t *>(&data[24]) = arpr.addr;
 
     // queue that we have made the request
     arp_request_and_send_data arpd;
-    arpd.buf = m.msg_data.arp_request.buf;
-    arpd.ip = m.msg_data.arp_request.addr;
-    arpd.iface = m.msg_data.arp_request.iface;
+    arpd.buf = arpr.buf;
+    arpd.ip = arpr.addr;
+    arpd.iface = arpr.iface;
     arpd.send_time = clock_cur_ms();
-    arpd.release_buffer = m.msg_data.arp_request.release_buffer;
+    arpd.release_buffer = arpr.release_buffer;
     arp_requests.push_back(arpd);
 
     // reenable interrupts to allow Winc driver to run
     cg.unlock();
-    m.msg_data.arp_request.iface->SendEthernetPacket(pbuf, HwAddr::multicast, 0x0806, true);
+    arpr.iface->SendEthernetPacket(pbuf, HwAddr::multicast, 0x0806, true);
 }
 
 int net_ip_get_hardware_address(const IP4Addr &addr, HwAddr *ret)

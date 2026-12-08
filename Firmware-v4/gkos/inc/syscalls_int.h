@@ -149,6 +149,8 @@ int syscall_joystick_calib(unsigned int axis_pair, int left, int right,
     int top, int bottom, int middle_x, int middle_y, int *_errno);
 int syscall_joystick_deadzone(unsigned int digital, unsigned int analog, int *_errno);
 
+int syscall_adddnsentry(const char *host, size_t nentries, const __syscall_ipaddr *addrs, int *_errno);
+
 // needed for supervisor
 pid_t syscall_get_focus_pid(int *_errno);
 pid_t syscall_get_proc_ppid(pid_t pid, int *_errno);
@@ -193,6 +195,16 @@ int syscall_warpcursor(unsigned int x, unsigned int y, int *_errno);
 int syscall_wifi_clearknownnetworks(int *_errno);
 int syscall_wifi_addopennetwork(const char *ssid, int ch, int *_errno);
 int syscall_wifi_addpsknetwork(const char *ssid, int ch, const char *psk, int *_errno);
+
+int syscall_setoled(int pid, int scr_id,
+    int fd, unsigned int w, unsigned int h,
+    unsigned int pf, unsigned int stride, int *_errno);
+
+int syscall_epoll_create(int *_errno);
+int syscall_epoll_ctl(int epfd, int op, int fd, struct epoll_event *event, int *_errno);
+int syscall_epoll_wait(int epfd, struct epoll_event *event, int n,
+    const struct timespec *tout, int *_errno);
+int syscall_poll(struct pollfd *fds, nfds_t nfds, const struct timespec *tout, int *_errno);
 
 static inline int deferred_return(int *_errno = nullptr, kernel_time until = kernel_time_invalid())
 {
