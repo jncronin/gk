@@ -1,6 +1,7 @@
 #include "etnaviv_drv.h"
 #include "etnaviv_gpu.h"
 #include "etnaviv_cmdbuf.h"
+#include "bitmap.h"
 
 
 /* bits is number of bits in the bitmap
@@ -163,4 +164,78 @@ void bitmap_release_region (unsigned long * bitmap,
 
     auto &word = bitmap[cword];
     word &= ~cbits;
+}
+
+/* In class form */
+#define BIT_TO_LONG(x)  ((x) / 64U)
+#define BIT_TO_LONGSIZE(x) (((x) + 63U) / 64U)
+
+void BitmapBase::SetBit(size_t nr)
+{
+    if(nr >= nbits)
+        return;
+    auto word_addr = nr / (sizeof(*bmp) * 8);
+    auto bit_addr = nr % (sizeof(*bmp) * 8);
+    bmp[word_addr] = bmp[word_addr] | (1UL << bit_addr);
+}
+
+void BitmapBase::ClearBit(size_t nr)
+{
+    if(nr >= nbits)
+        return;
+    auto word_addr = nr / (sizeof(*bmp) * 8);
+    auto bit_addr = nr % (sizeof(*bmp) * 8);
+    bmp[word_addr] = bmp[word_addr] & ~(1UL << bit_addr);
+}
+
+bool BitmapBase::TestBit(size_t nr) const
+{
+    if(nr >= nbits)
+        return false;
+    auto word_addr = nr / (sizeof(*bmp) * 8);
+    auto bit_addr = nr % (sizeof(*bmp) * 8);
+    return (bmp[word_addr] & (1UL << bit_addr)) != 0;
+}
+
+ssize_t BitmapBase::FindFirstUnset() const
+{
+    for(auto cword = 0ull; cword < nlongs; cword++)
+    {
+        auto cval = bmp[cword];
+        if(cval == ~0ULL)
+            continue;
+
+        auto ret = cword * (sizeof(*bmp) * 8) + __builtin_ctzll(~cval);
+        if(ret >= nbits)
+            return -1;
+        else
+            return (ssize_t)ret;
+    }
+    return -1;
+}
+
+ssize_t BitmapBase::FindFirstSet() const
+{
+    for(auto cword = 0ull; cword < nlongs; cword++)
+    {
+        auto cval = bmp[cword];
+        if(cval == 0ULL)
+            continue;
+
+        auto ret = cword * (sizeof(*bmp) * 8) + __builtin_ctzll(cval);
+        if(ret >= nbits)
+            return -1;
+        else
+            return (ssize_t)ret;
+    }
+    return -1;
+}
+
+void BitmapBase::Zero()
+{
+    if(!bmp)
+        return;
+    
+    for(auto i = 0u; i < nlongs; i++)
+        bmp[i] = 0;
 }

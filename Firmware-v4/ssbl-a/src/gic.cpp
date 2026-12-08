@@ -49,12 +49,14 @@ extern gkos_boot_interface gbi;
 
 void init_gic()
 {
+    unsigned int n_irqs = (gbi.btype == gkos_boot_interface::board_type::QEMU) ? 448U : 416U;
+
     /* Make all interrupts group 1 (non-secure) with the exception of:
         SGI(8-15)
         138 (TIM3)
     */
     *(volatile uint32_t *)(GIC_DISTRIBUTOR_BASE + 0x080) = 0xffff00ffUL;
-    for(auto i = 1U; i < 13; i++)
+    for(auto i = 1U; i < (n_irqs / 32U); i++)
     {
         *(volatile uint32_t *)(GIC_DISTRIBUTOR_BASE + 0x080 + 0x4 * i) = 0xffffffffUL;
     }
@@ -63,7 +65,7 @@ void init_gic()
         ~(1UL << (138 % 32));
 
     /* Set all group 1 interrupts to priority 0x80, all group 0 to 0 (highest) */
-    for(auto i = 0U; i < 104u; i++)
+    for(auto i = 0U; i < (n_irqs / 4U); i++)
     {
         *(volatile uint32_t *)(GIC_DISTRIBUTOR_BASE + 0x400 + 0x4 * i) = 0x80808080UL;
     }

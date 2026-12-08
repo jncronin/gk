@@ -60,7 +60,7 @@ static bool input_tilt_stick_4way = false;
 static bool oled_to_enable = false;
 static bool oled_to_disable = false;
 
-static void cm33_irq(exception_regs *, uint64_t);
+static void cm33_irq(exception_regs *, uint64_t, void *);
 
 static void sram_setup()
 {
@@ -518,7 +518,7 @@ static void *cm33_manager_thread(void *)
     }
 }
 
-void cm33_irq(exception_regs *, uint64_t)
+void cm33_irq(exception_regs *, uint64_t, void *)
 {
     cm33_event.Signal();
     EXTI1_VMEM->RPR3 = (1U << 0);

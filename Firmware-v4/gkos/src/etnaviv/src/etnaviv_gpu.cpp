@@ -1648,11 +1648,9 @@ static irqreturn_t irq_handler(int irq, void *data)
 	return ret;
 }
 
-static etnaviv_gpu *gpu_for_irq = nullptr;
-
-static void gk_gpu_irqhandler(exception_regs *, uint64_t)
+static void gk_gpu_irqhandler(exception_regs *, uint64_t, void *opaque)
 {
-	irq_handler(215, gpu_for_irq);
+	irq_handler(215, (etnaviv_gpu *)opaque);
 }
 
 static int etnaviv_gpu_clk_enable(struct etnaviv_gpu &gpu)
@@ -1813,8 +1811,7 @@ int etnaviv_gpu_combined_init(etnaviv_gpu &dev)
 
 	/* Get Interrupt: */
 	dev.irq = 215;
-	gpu_for_irq = &dev;
-	gic_set_handler(dev.irq, gk_gpu_irqhandler);
+	gic_set_handler(dev.irq, gk_gpu_irqhandler, &dev);
 	gic_set_target(dev.irq, GIC_ENABLED_CORES);
 	gic_set_enable(dev.irq);
 

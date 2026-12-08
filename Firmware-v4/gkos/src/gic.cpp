@@ -35,6 +35,7 @@ consteval uint32_t valid_cores()
     return v;
 }
 
+static void *opaque_data[GK_MAX_IRQS] = { 0 };
 static gic_irqhandler_t handlers[GK_MAX_IRQS] = { 0 };
 
 void SDMMC1_IRQHandler();
@@ -80,11 +81,11 @@ void gic_irq_handler(uint32_t iar, exception_regs *regs, uint64_t elr_el1)
                 }
                 else
                 {
-                    handlers[irq_no](regs, elr_el1);
+                    handlers[irq_no](regs, elr_el1, opaque_data[irq_no]);
                 }
             }
             else
-                klog("GIC: spurious interrupt: %d\n", irq_no);
+                klog("GIC: spurious interrupt: %d, opaque: %p\n", irq_no, opaque_data[irq_no]);
             break;
     }
 
@@ -98,13 +99,15 @@ void gic_irq_handler(uint32_t iar, exception_regs *regs, uint64_t elr_el1)
     }
 }
 
-int gic_set_handler(unsigned int irq_no, gic_irqhandler_t handler)
+int gic_set_handler(unsigned int irq_no, gic_irqhandler_t handler, void *opaque)
 {
     if(irq_no < 32 || irq_no >= GK_MAX_IRQS)
     {
         klog("gic: register_handler: invalid irq_no: %u\n", irq_no);
         return -1;
     }
+    klog("gic: register_handler %d\n", irq_no);
+    opaque_data[irq_no] = opaque;
     handlers[irq_no] = handler;
     return 0;
 }

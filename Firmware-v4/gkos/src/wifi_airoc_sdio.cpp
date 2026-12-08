@@ -11,7 +11,7 @@
 #define EXTI1_VMEM ((EXTI_TypeDef *)PMEM_TO_VMEM(EXTI1_BASE))
 
 static const constexpr pin M2_WIFI_WAKE { GPIOA_VMEM, 6 };
-static void SDMMC2_IRQHandler(exception_regs *, uint64_t);
+static void SDMMC2_IRQHandler(exception_regs *, uint64_t, void *);
 static bool iten = false;
 
 #define CY_FAIL CY_RSLT_CREATE(CY_RSLT_TYPE_FATAL, CY_RSLT_MODULE_ABSTRACTION_HAL, 0)
@@ -205,7 +205,7 @@ cy_rslt_t cyhal_gpio_init(cyhal_gpio_t pin, cyhal_gpio_direction_t direction, cy
 
 static cyhal_gpio_callback_data_t M2_WIFI_WAKE_cb = { 0 };
 
-static void exti1_6_handler(exception_regs *, uint64_t)
+static void exti1_6_handler(exception_regs *, uint64_t, void *)
 {
     auto rise = (EXTI1_VMEM->RPR1 & (1U << 6)) != 0;
     auto fall = (EXTI1_VMEM->FPR1 & (1U << 6)) != 0;
@@ -287,7 +287,7 @@ void cyhal_gpio_free(cyhal_gpio_t pin)
     klog("cyhal_gpio_free\n");
 }
 
-void SDMMC2_IRQHandler(exception_regs *, uint64_t)
+void SDMMC2_IRQHandler(exception_regs *, uint64_t, void *)
 {
     sdmmc[1].IRQ();
 }

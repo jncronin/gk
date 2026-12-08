@@ -1,0 +1,140 @@
+#include "virtio.h"
+#include "logger.h"
+#include "vmem.h"
+#include "gic.h"
+#include <memory>
+
+#define NUM_VIRTIOS     32U
+#define MMIO_BASE       0x200000000ULL
+#define IRQ_BASE        416
+
+static volatile virtio_mmio_dev *mmios = (volatile virtio_mmio_dev *)(PMEM_TO_VMEM_DEVICE(MMIO_BASE));
+static std::shared_ptr<VirtioDevice> vdevs[NUM_VIRTIOS] = { 0 };
+extern std::shared_ptr<BlockDevice> sd_dev;
+
+// as per https://docs.oasis-open.org/virtio/virtio/v1.1/virtio-v1.1.html
+
+int init_virtio()
+{
+    for(unsigned int i = 0; i < NUM_VIRTIOS; i++)
+    {
+        if(mmios[i].magic != 0x74726976U)
+        {
+            continue;
+        }
+        if(mmios[i].version < 2)
+        {
+            continue;
+        }
+        if(mmios[i].deviceid == 0)
+        {
+            continue;
+        }
+
+        klog("virtio: idx: %u, found devtype: %u, vendorid: %x\n",
+            i, mmios[i].deviceid, mmios[i].vendorid);
+
+        // perform init based upon dev type
+
+        switch(mmios[i].deviceid)
+        {
+            case 2:
+                {
+                    auto blkdev = std::make_shared<VirtioBlkDevice>(i);
+
+                    // the first virtio_blk device is used as the sd card
+                    if(!sd_dev)
+                        sd_dev = blkdev;
+                    vdevs[i] = blkdev;
+                }
+                break;
+        }
+
+        if(vdevs[i])
+        {
+            vdevs[i]->Reset();
+        }
+    }
+
+    return 0;
+}
+
+static void virtio_irq_handler(exception_regs *, uint64_t, void *opaque)
+{
+    if(opaque)
+    {
+        ((VirtioDevice *)opaque)->Interrupt();
+    }
+}
+
+VirtioDevice::VirtioDevice(unsigned int mmio_id)
+{
+    if(mmio_id >= NUM_VIRTIOS)
+    {
+        id = -1;
+        d = nullptr;
+    }
+    else
+    {
+        id = (int)mmio_id;
+        d = &mmios[mmio_id];
+
+        gic_set_handler(IRQ_BASE + mmio_id, virtio_irq_handler, this);
+        gic_set_target(IRQ_BASE + mmio_id, GIC_ENABLED_CORES);
+    }
+}
+
+int VirtioDevice::Reset()
+{
+    return -1;
+}
+
+int VirtioDevice::Status()
+{
+    return -1;
+}
+
+std::string VirtioDevice::Name()
+{
+    return "unknown";
+}
+
+int VirtioDevice::Interrupt()
+{
+    return -1;
+}
+
+void VirtioDevice::EnableInterrupt(bool en)
+{
+    if(en)
+    {
+        gic_set_enable(IRQ_BASE + id);
+    }
+    else
+    {
+        gic_clear_enable(IRQ_BASE + id);
+    }
+}
+
+int VirtioDevice::InitQueues(unsigned int nq)
+{
+    q.clear();
+    for(auto i = 0u; i < nq; i++)
+    {
+        VirtQueue vq;
+        if(!vq.paddr_avail())
+            return -1;
+
+        d->queuesel = i;
+
+        d->queuenum = vq.total_len();
+        d->queuedesc = vq.paddr_descs();
+        d->queuedriver = vq.paddr_avail();
+        d->queuedevice = vq.paddr_used();
+        d->queueready = 1;
+
+        q.push_back(std::move(vq));
+    }
+
+    return (int)nq;
+}

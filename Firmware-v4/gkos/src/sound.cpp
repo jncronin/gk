@@ -26,7 +26,7 @@ static constexpr const pin SPKR_NSD { (GPIO_TypeDef *)PMEM_TO_VMEM(GPIOA), 7 }; 
 #define HPDMA1_VMEM ((DMA_TypeDef *)PMEM_TO_VMEM(HPDMA1_BASE))
 
 #define dma_irq 73
-static void dma_irqhandler(exception_regs *, uint64_t);
+static void dma_irqhandler(exception_regs *, uint64_t, void *);
 
 using audio_conf = Process::audio_conf_t;
 
@@ -720,7 +720,7 @@ int syscall_audiowaitfree(int *_errno)
     return 0;
 }
 
-void dma_irqhandler(exception_regs *, uint64_t)
+void dma_irqhandler(exception_regs *, uint64_t, void *)
 {
     //klog("sound: dmairq, CSAR: %x, CLLR: %x\n", dma->CSAR, dma->CLLR);
     auto p = GetFocusProcess();

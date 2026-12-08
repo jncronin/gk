@@ -505,7 +505,7 @@ extern PProcess p_gksupervisor;
 
 static const constexpr pin PWR_WKUP1 { GPIOA_VMEM, 0 };
 
-static void exti1_0_handler(exception_regs *, uint64_t)
+static void exti1_0_handler(exception_regs *, uint64_t, void *)
 {
     gic_clear_enable(300);
     EXTI1_VMEM->RPR1 = (1U << 0);

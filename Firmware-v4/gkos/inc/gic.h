@@ -16,11 +16,11 @@ struct exception_regs
 
 extern "C" void gic_irq_handler(uint32_t aiar, exception_regs *regs, uint64_t elr_el1);
 
-typedef void (*gic_irqhandler_t)(exception_regs *regs, uint64_t elr_el1);
+typedef void (*gic_irqhandler_t)(exception_regs *regs, uint64_t elr_el1, void *opaque);
 
 int gic_set_target(unsigned int irq_no, int core_id = GIC_TARGET_SELF);
 int gic_set_enable(unsigned int irq_no);
-int gic_set_handler(unsigned int irq_no, gic_irqhandler_t handler);
+int gic_set_handler(unsigned int irq_no, gic_irqhandler_t handler, void *opaque = nullptr);
 int gic_clear_enable(unsigned int irq_no);
 int gic_send_sgi(unsigned int sgi_no, int core_id = GIC_TARGET_SELF);
 void gic_set_offsets(const gkos_boot_interface &gbi);

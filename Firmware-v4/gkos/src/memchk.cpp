@@ -16,7 +16,7 @@
 #define RISAF6_VMEM ((RISAF_TypeDef *)PMEM_TO_VMEM(RISAF6_BASE))
 
 
-static void iac_irq(exception_regs *regs, uint64_t elr_el1);
+static void iac_irq(exception_regs *regs, uint64_t elr_el1, void *);
 
 /* Enable the various STM32 invalid address checking mechanisms */
 void init_memchk()
@@ -68,7 +68,7 @@ static void iac_isr(unsigned int rifidx)
     }
 }
 
-void iac_irq(exception_regs *regs, uint64_t elr_el1)
+void iac_irq(exception_regs *regs, uint64_t elr_el1, void *)
 {
     auto [t, p] = GetCurrentThreadProcessForCore();
     if(t && p)

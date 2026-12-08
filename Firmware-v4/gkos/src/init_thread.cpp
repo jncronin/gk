@@ -39,8 +39,11 @@ void *init_thread(void *)
         persistent[PERSISTENT_ID_REBOOT_FLAGS] = 0;
     }
 
-    // Load SD card.  If not present then panic.
-    sd_dev = std::move(sd_get_device());
+    // Load SD card if not already populated (e.g. by virtio).  If not present then panic.
+    if(!sd_dev)
+    {
+        sd_dev = std::move(sd_get_device());
+    }
     if(!sd_dev || sd_dev->block_count() == 0)
     {
         klog("PANIC: no SD device found\n");

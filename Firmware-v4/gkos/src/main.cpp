@@ -29,6 +29,7 @@
 #include "osnet.h"
 #include "cleanup.h"
 #include "persistent.h"
+#include "virtio.h"
 #include <memory>
 
 // test threads
@@ -156,6 +157,10 @@ extern "C" int mp_kmain(const gkos_boot_interface *_gbi, uint64_t magic)
     klogbuffer_purge_uart();
 
     init_i2c();
+    if(gbi.btype == gkos_boot_interface::board_type::QEMU)
+    {
+        init_virtio();
+    }
     init_sd();
     init_screen();
     init_sound();
