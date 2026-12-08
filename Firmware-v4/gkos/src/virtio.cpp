@@ -31,8 +31,8 @@ int init_virtio()
             continue;
         }
 
-        klog("virtio: idx: %u, found devtype: %u, vendorid: %x\n",
-            i, mmios[i].deviceid, mmios[i].vendorid);
+        klog("virtio: idx: %u, found devtype: %u, vendorid: %x, maxqueue: %u\n",
+            i, mmios[i].deviceid, mmios[i].vendorid, mmios[i].queuenummax);
 
         // perform init based upon dev type
 
@@ -121,11 +121,11 @@ int VirtioDevice::InitQueues(unsigned int nq)
     q.clear();
     for(auto i = 0u; i < nq; i++)
     {
-        VirtQueue vq;
+        d->queuesel = i;
+
+        VirtQueue vq(std::min((size_t)d->queuenummax, (size_t)2048U));
         if(!vq.paddr_avail())
             return -1;
-
-        d->queuesel = i;
 
         d->queuenum = vq.total_len();
         d->queuedesc = vq.paddr_descs();
@@ -133,6 +133,7 @@ int VirtioDevice::InitQueues(unsigned int nq)
         d->queuedevice = vq.paddr_used();
         d->queueready = 1;
 
+        klog("virtio: virtqueue %d of length %u\n", i, vq.total_len());
         q.push_back(std::move(vq));
     }
 

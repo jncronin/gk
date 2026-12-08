@@ -1,5 +1,7 @@
 #include "virtio.h"
 #include "vmem.h"
+#include "linux_types.h"
+#include "cpu.h"
 
 /* Virtqueues occupy space in physical memory for 3 arrays:
 
@@ -13,9 +15,6 @@
         alignment purposes and to allow the index to wrap easily
 */
 
-#define VQUEUE_ENTRIES  (2048U)
-#define INDEX_MASK  (VQUEUE_ENTRIES - 1U)
-
 struct vq_desc
 {
     uint64_t        addr;
@@ -28,7 +27,7 @@ struct vq_avail
 {
     uint16_t        flags;
     uint16_t        idx;
-    uint16_t        ring[VQUEUE_ENTRIES];
+    uint16_t        ring[];
 } __attribute__((packed));
 
 struct vq_used_elem
@@ -41,59 +40,58 @@ struct vq_used
 {
     uint16_t        flags;
     uint16_t        idx;
-    vq_used_elem    ring[VQUEUE_ENTRIES];
+    vq_used_elem    ring[];
 } __attribute__((packed));
 
-struct vq_mmio
+VirtQueue::VirtQueue(size_t _nentries)
 {
-    vq_desc         desc[VQUEUE_ENTRIES];
-    vq_avail        avail;
-    vq_used         used;
-};
+    nentries = _nentries;
+    off_desc = 0;
 
-#define VQ_SIZE sizeof(vq_mmio)
-#define VQ_SIZE_ALIGNED (((VQ_SIZE) + (PAGE_SIZE - 1)) & ~(PAGE_SIZE - 1))
+    off_avail = ALIGN(off_desc + nentries * sizeof(vq_desc), CACHE_LINE_SIZE);
+    off_used = ALIGN(off_avail + sizeof(vq_avail) + nentries * sizeof(uint16_t), CACHE_LINE_SIZE);
+    auto sz_req = ALIGN(off_used + sizeof(vq_used) + nentries * sizeof(vq_used_elem), CACHE_LINE_SIZE);
 
-VirtQueue::VirtQueue()
-{
-    pmb = Pmem.acquire(VQ_SIZE_ALIGNED);
+    pmb = Pmem.acquire(PAGE_ALIGN(sz_req));
     if(!pmb.valid)
         return;
 
-    wait_signals = std::make_unique<SimpleSignal *[]>(VQUEUE_ENTRIES);
+    wait_signals = std::make_unique<SimpleSignal *[]>(nentries);
     if(!wait_signals)
     {
         Pmem.release(pmb);
         return;
     }
 
-    bmp = Bitmap(VQUEUE_ENTRIES);
-    for(auto i = 0u; i < VQUEUE_ENTRIES; i++)
+    bmp = Bitmap(nentries);
+    for(auto i = 0u; i < nentries; i++)
     {
         bmp.SetBit(i);
     }
 
-    vaddr = (void *)PMEM_TO_VMEM_DEVICE(pmb.base);
+    vaddr = PMEM_TO_VMEM_DEVICE(pmb.base);
 
-    auto m = (volatile vq_mmio *)vaddr;
+    auto descs = (volatile vq_desc *)(vaddr + off_desc);
+    auto avail = (volatile vq_avail *)(vaddr + off_avail);
+    auto used = (volatile vq_used *)(vaddr + off_used);
 
     // zero in a way that is safe for Device nGnRnE memory
-    for(auto i = 0u; i < VQUEUE_ENTRIES; i++)
+    for(auto i = 0u; i < nentries; i++)
     {
-        m->desc[i].addr = 0;
-        m->desc[i].flags = 0;
-        m->desc[i].len = 0;
-        m->desc[i].next = 0;
+        descs[i].addr = 0;
+        descs[i].flags = 0;
+        descs[i].len = 0;
+        descs[i].next = 0;
 
-        m->avail.ring[i] = 0;
+        avail->ring[i] = 0;
 
-        m->used.ring[i].id = 0;
-        m->used.ring[i].len = 0;
+        used->ring[i].id = 0;
+        used->ring[i].len = 0;
     }
-    m->avail.flags = 0;
-    m->avail.idx = 0;
-    m->used.flags = 0;
-    m->used.idx = 0;
+    avail->flags = 0;
+    avail->idx = 0;
+    used->flags = 0;
+    used->idx = 0;
 }
 
 VirtQueue::~VirtQueue()
@@ -111,10 +109,18 @@ VirtQueue::VirtQueue(VirtQueue &&other)
     bmp = other.bmp;
     other.bmp = Bitmap();
     vaddr = other.vaddr;
-    other.vaddr = nullptr;
+    other.vaddr = 0;
     last_used_val = other.last_used_val;
     other.last_used_val = 0;
     wait_signals = std::move(other.wait_signals);
+    nentries = other.nentries;
+    other.nentries = 0;
+    off_avail = other.off_avail;
+    off_used = other.off_used;
+    off_desc = other.off_desc;
+    other.off_avail = 0;
+    other.off_desc = 0;
+    other.off_used = 0;
 }
 
 uint64_t VirtQueue::paddr_descs() const
@@ -122,17 +128,15 @@ uint64_t VirtQueue::paddr_descs() const
     if(!pmb.valid)
         return 0;
     
-    auto m = (volatile vq_mmio *)vaddr;
-    return pmb.base + (uint8_t *)&m->desc[0] - (uint8_t *)m;
+    return pmb.base + off_desc;
 }
 
 uint64_t VirtQueue::paddr_avail() const
 {
     if(!pmb.valid)
         return 0;
-    
-    auto m = (volatile vq_mmio *)vaddr;
-    return pmb.base + (uint8_t *)&m->avail - (uint8_t *)m;
+
+    return pmb.base + off_avail;
 }
 
 uint64_t VirtQueue::paddr_used() const
@@ -140,13 +144,12 @@ uint64_t VirtQueue::paddr_used() const
     if(!pmb.valid)
         return 0;
     
-    auto m = (volatile vq_mmio *)vaddr;
-    return pmb.base + (uint8_t *)&m->used - (uint8_t *)m;
+    return pmb.base + off_used;
 }
 
 size_t VirtQueue::total_len() const
 {
-    return VQUEUE_ENTRIES;
+    return nentries;
 }
 
 int VirtQueue::alloc_descs(unsigned int n, uint16_t *res)
@@ -194,11 +197,12 @@ int VirtQueue::push_avail(uint16_t idx)
     if(!pmb.valid)
         return -1;
     
-    auto m = (volatile vq_mmio *)vaddr;
-    m->avail.ring[m->avail.idx] = idx;
-    m->avail.idx = m->avail.idx + 1;
-    if(m->avail.idx >= total_len())
-        m->avail.idx = 0;
+    auto avail = (volatile vq_avail *)(vaddr + off_avail);
+
+    avail->ring[avail->idx] = idx;
+    avail->idx = avail->idx + 1;
+    if(avail->idx >= nentries)
+        avail->idx = 0;
 
     return 0;
 }
@@ -208,11 +212,12 @@ int VirtQueue::set_desc(uint16_t idx, uint64_t addr, uint32_t len, uint16_t flag
     if(!pmb.valid)
         return -1;
     
-    auto m = (volatile vq_mmio *)vaddr;
-    m->desc[idx].addr = addr;
-    m->desc[idx].len = len;
-    m->desc[idx].flags = flags;
-    m->desc[idx].next = next;
+    auto descs = (volatile vq_desc *)(vaddr + off_desc);
+
+    descs[idx].addr = addr;
+    descs[idx].len = len;
+    descs[idx].flags = flags;
+    descs[idx].next = next;
 
     return 0;
 }
@@ -232,18 +237,19 @@ std::pair<ssize_t, uint32_t> VirtQueue::pop_used()
     if(!pmb.valid)
         return std::make_pair(-1, 0);
     
-    auto m = (volatile vq_mmio *)vaddr;
-    if(last_used_val == m->used.idx)
+    auto used = (volatile vq_used *)(vaddr + off_used);
+
+    if(last_used_val == used->idx)
     {
         return std::make_pair(-1, 0);
     }
     auto ret_idx = last_used_val;
     last_used_val++;
-    if(last_used_val >= total_len())
+    if(last_used_val >= nentries)
         last_used_val = 0;
 
-    return std::make_pair((ssize_t)m->used.ring[ret_idx].id,
-        (uint32_t)m->used.ring[ret_idx].len);
+    return std::make_pair((ssize_t)used->ring[ret_idx].id,
+        (uint32_t)used->ring[ret_idx].len);
 }
 
 int VirtQueue::assert_signal(uint16_t idx)

@@ -5,6 +5,8 @@
 #include "logger.h"
 #include "vmem.h"
 
+#define CACHE_LINE_SIZE 64U
+
 struct backtrace_start
 {
     uint64_t fp, lr;

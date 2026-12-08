@@ -127,15 +127,20 @@ class VirtQueue
 {
     protected:
         PMemBlock pmb = InvalidPMemBlock();
-        void *vaddr = nullptr;
+        uintptr_t vaddr = 0;
         Bitmap<0> bmp;
+        size_t nentries = 0;
+
+        uintptr_t off_desc = 0;
+        uintptr_t off_avail = 0;
+        uintptr_t off_used = 0;
 
         uint16_t last_used_val = 0;
 
         std::unique_ptr<SimpleSignal*[]> wait_signals;
 
     public:
-        VirtQueue();
+        VirtQueue(size_t queue_entries);
         ~VirtQueue();
 
         VirtQueue(const VirtQueue &) = delete;
