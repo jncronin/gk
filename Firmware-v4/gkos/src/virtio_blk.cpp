@@ -8,7 +8,7 @@
 
 static std::atomic_uint next_vblk_id = 0;
 
-#define VIRTIO_BLK_F_RO                 5
+#define VIRTIO_BLK_F_RO                 (1U << 5)
 
 #define VIRTIO_BLK_T_IN                 0 
 #define VIRTIO_BLK_T_OUT                1 
@@ -117,7 +117,7 @@ std::string VirtioBlkDevice::name()
 
 int VirtioBlkDevice::Interrupt()
 {
-    klog("virtio: blk: IRQ\n");
+    //klog("virtio: blk: IRQ\n");
     auto &dq = q[0];
 
     auto stat = d->interruptstatus;
@@ -175,11 +175,8 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
     CriticalGuard cg(sl);
 
     if(!is_read && ro)
-        return -1;
-
-    if(!is_read)
     {
-        klog("virtio: blk: write disabled\n");
+        klog("virtio: blk: attemped write to read only device\n");
         return -1;
     }
 
@@ -202,7 +199,7 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
 
     // then each individual descriptor
     dq.set_desc(desc[0], paddr_hdr, sizeof(virtio_blk_mmio_header), VIRTQ_DESC_F_NEXT, desc[1]);
-    dq.set_desc(desc[1], vmem_vaddr_to_paddr_quick((uintptr_t)mem_address),
+    dq.set_desc(desc[1], (uint64_t)(uintptr_t)mem_address,
         block_count * 512ULL,
         VIRTQ_DESC_F_NEXT | (is_read ? VIRTQ_DESC_F_WRITE : 0), desc[2]);
     dq.set_desc(desc[2], paddr_res, 1, VIRTQ_DESC_F_WRITE);
@@ -223,13 +220,13 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
     // wait for completion
     while(true) {
         auto wret = ss.Wait(SimpleSignal::Set, 0U, clock_cur() +
-            kernel_time_from_ms(500));
+            kernel_time_from_ms(5000));
         if(wret)
         {
             // extract the result code from desc[2]
             auto res = *(volatile uint8_t *)PMEM_TO_VMEM_DEVICE(paddr_res);
 
-            klog("virtio: blk: transfer complete.  res: %u\n", res);
+            //klog("virtio: blk: transfer complete.  res: %u\n", res);
 
             // free out descriptor chain
             dq.free_descs(3, desc);

@@ -63,18 +63,12 @@ static inline void delay_ms(unsigned int v)
     Block(clock_cur() + kernel_time_from_ms(v));
 }
 
-int sd_cache_init();
 void init_sd()
 {
     sdmmc[0] = SDIF();
     sdmmc[1] = SDIF();
 
     init_sdmmc1();
-
-    if(sd_cache_init())
-    {
-        return;
-    }
 }
 
 int sd_unmount()

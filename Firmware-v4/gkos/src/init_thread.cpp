@@ -48,7 +48,6 @@ void *init_thread(void *)
     }
     root_dev = sdcache_create(sd_dev);
 
-
     // Read partition table of SD card, if no ext partition present then enter rawsd mode
     auto ptable = mbr_parse(root_dev);
     for(auto &pte : ptable)
