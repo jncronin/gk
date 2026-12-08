@@ -32,10 +32,15 @@ int extadc_set_register(uint8_t reg_id, uint8_t reg_val, uint8_t set_msb = 0x18u
 
 void init_extadc()
 {
+    static unsigned int nfailures = 0;
+
     if(has_extadc)
         return;
 
-    if(last_check != 0 && clock_cur_ms() < (last_check + 1100))
+    if(nfailures > 10)
+        return;
+
+    if(last_check != 0 && clock_cur_ms() < (last_check + nfailures * 100))
         return;
     last_check = clock_cur_ms();
     
@@ -52,10 +57,12 @@ void init_extadc()
     {
         klog("extadc: not found\n");
         has_extadc = false;
+        nfailures++;
         return;
     }
 
     klog("extadc: found chip with SR: %02x\n", sr);
+    nfailures = 0;
 
     /* Perform reset followed by offset calibration */
     uint8_t rst_bit = 0x1;
