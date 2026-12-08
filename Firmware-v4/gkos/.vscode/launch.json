@@ -1,6 +1,5 @@
 {
     "configurations": [
-
         {
             "cwd": "${workspaceFolder}",
             "executable": "./build/gkos.elf",
@@ -57,6 +56,47 @@
             "numberOfProcessors": 2,
             "targetProcessor": 0,
             "svdFile": "/program files/segger/ozone/config/cpu/cortex-a35_aarch64.svd"
+        },
+        {
+            "type": "gdb",
+            "request": "attach",
+            "name": "Attach to gdbserver",
+            "executable": "./build/gkos.elf",
+            "target": ":1234",
+            "remote": true,
+            "cwd": "${workspaceRoot}",
+            "valuesFormatting": "parseText",
+            "gdbpath": "aarch64-none-elf-gdb",
+            "stopAtConnect": false,
+            "debugger_args": [
+                "-iex", "set arch aarch64"
+            ]
+        },
+        {
+            "cwd": "${workspaceFolder}",
+            "program": "./build/gkos.elf",
+            "name": "Debug-qemu",
+            "request": "launch",
+            "type": "cppdbg",
+            "MIMode": "gdb",
+            "miDebuggerPath": "aarch64-none-elf-gdb",
+            "miDebuggerServerAddress": "localhost:1234",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "Set arch aarch64",
+                    "text": "set arch aarch64",
+                    "ignoreFailures": false
+                },
+                {
+                    "text": "set target-async off"
+                }
+            ],
+            "stopAtConnect": true
         }
     ]
 }
