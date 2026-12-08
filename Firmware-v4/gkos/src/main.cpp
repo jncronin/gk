@@ -55,6 +55,7 @@ extern "C" int mp_kpremain(const gkos_boot_interface *_gbi, uint64_t magic)
 {
     // These need to happen before __libc_init_array, which may call malloc
     gbi = *_gbi;
+    gic_set_offsets(gbi);
 
     init_retram();
     init_klogbuffer();

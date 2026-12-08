@@ -21,6 +21,7 @@
 #include <cstdio>
 #include "clocks.h"
 #include "logger.h"
+#include "gkos_boot_interface.h"
 
 /*
     There is also a MSI interface - GIC2VM, which on STM32MP2 allows an extra 32 software
@@ -43,6 +44,8 @@ static void gic_set_cfg(unsigned int irq_n, unsigned int cfg);
 
 extern "C" uint64_t Read_SCR_EL3();
 extern "C" void Write_SCR_EL3(uint64_t);
+
+extern gkos_boot_interface gbi;
 
 void init_gic()
 {
@@ -74,7 +77,9 @@ void init_gic()
     *(volatile uint32_t *)(GIC_DISTRIBUTOR_BASE + 0) = 0x3;     // CTLR
 
     /* Now set up the current core to handle interrupts, route group 0 to FIQ */
-    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0) = 0x3 | (1UL << 3) | (1UL << 2);       // CTLR, FIQEN, ACKCTL
+    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0) = 0x3 | (1UL << 3) |        // CTLR, FIQEN
+        ((gbi.btype == gkos_boot_interface::board_type::QEMU) ? (1UL << 2) :    // ACKCTL for incomplete QEMU GIC
+        0);
     *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0x4) = 0xf8;    // priority mask - lowest value i.e. pass all
 
     /* Within the core, enable interrupts.

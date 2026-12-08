@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include "gic_irq_nos.h"
+#include "gkos_boot_interface.h"
 #include "gk_conf.h"
 
 struct exception_regs
@@ -22,6 +23,7 @@ int gic_set_enable(unsigned int irq_no);
 int gic_set_handler(unsigned int irq_no, gic_irqhandler_t handler);
 int gic_clear_enable(unsigned int irq_no);
 int gic_send_sgi(unsigned int sgi_no, int core_id = GIC_TARGET_SELF);
+void gic_set_offsets(const gkos_boot_interface &gbi);
 
 static constexpr unsigned int gic_enabled_cores()
 {

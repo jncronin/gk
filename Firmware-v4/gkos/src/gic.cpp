@@ -3,6 +3,27 @@
 #include "logger.h"
 #include "gk_conf.h"
 #include "scheduler.h"
+#include "klog_buffer.h"
+#include "gkos_boot_interface.h"
+
+uint64_t iar_offset = 0x20;     // non-secure iar offset
+uint64_t eoi_offset = 0x24;     // non-secure eoi offset
+
+void gic_set_offsets(const gkos_boot_interface &gbi)
+{
+    switch(gbi.btype)
+    {
+        case gkos_boot_interface::board_type::QEMU:
+            iar_offset = 0x0c;  // secure versions - QEMU does not support NS offsets
+            eoi_offset = 0x10;
+            break;
+
+        default:
+            iar_offset = 0x20;
+            eoi_offset = 0x24;
+            break;
+    }
+}
 
 consteval uint32_t valid_cores()
 {
@@ -14,7 +35,7 @@ consteval uint32_t valid_cores()
     return v;
 }
 
-static gic_irqhandler_t handlers[GK_MAX_IRQS];
+static gic_irqhandler_t handlers[GK_MAX_IRQS] = { 0 };
 
 void SDMMC1_IRQHandler();
 void USB3DR_IRQHandler();
@@ -45,16 +66,30 @@ void gic_irq_handler(uint32_t iar, exception_regs *regs, uint64_t elr_el1)
             USB3DR_IRQHandler();
             break;
 
+        case 1022:
+            return;
+
         default:
             if(handlers[irq_no])
-                handlers[irq_no](regs, elr_el1);
+            {
+                auto hndl_addr = (uint64_t)(uintptr_t)handlers[irq_no];
+                if(hndl_addr < 0xffffffff80000000)
+                {
+                    klog("GIC: invalid handler for irq %d: %p\n", irq_no, hndl_addr);
+                    klogbuffer_purge_uart();
+                }
+                else
+                {
+                    handlers[irq_no](regs, elr_el1);
+                }
+            }
             else
                 klog("GIC: spurious interrupt: %d\n", irq_no);
             break;
     }
 
     // EOI
-    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0x10) = iar;
+    *(volatile uint32_t *)(GIC_INTERFACE_BASE + eoi_offset) = iar;
     __asm__ volatile("dmb st\n" ::: "memory");
 
     if(do_switch)

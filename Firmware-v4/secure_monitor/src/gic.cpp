@@ -1,11 +1,14 @@
 #include "gic.h"
 #include "sm_clocks.h"
 #include "logger.h"
+#include "gkos_boot_interface.h"
 #include <cstdint>
 
 #define GIC_BASE             0x4AC00000UL
 #define GIC_DISTRIBUTOR_BASE (GIC_BASE+0x10000UL)
 #define GIC_INTERFACE_BASE   (GIC_BASE+0x20000UL)
+
+extern gkos_boot_interface::board_type btype;
 
 void gic_irq_handler()
 {
@@ -36,7 +39,9 @@ void gic_enable_ap()
     *(volatile uint32_t *)(GIC_DISTRIBUTOR_BASE + 0x080) = 0xffff00ffUL;
 
     /* Now set up the current core to handle interrupts, route group 0 to FIQ */
-    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0) = 0x3 | (1UL << 3) | (1UL << 2);       // CTLR, FIQEN, ACKCTL
+    *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0) = 0x3 | (1UL << 3) |        // CTLR, FIQEN
+        ((btype == gkos_boot_interface::board_type::QEMU) ? (1UL << 2) :        // ACKCTL for incomplete QEMU GIC
+        0);
     *(volatile uint32_t *)(GIC_INTERFACE_BASE + 0x4) = 0xf8;    // priority mask - lwoest value
 
     /* Within the core, enable interrupts.

@@ -32,7 +32,7 @@
 #define GK_GPU_SHOW_FPS             0
 #define GK_COUNT_SYSCALLS           0
 #define GK_PROFILE_SYSCALLS         0
-#define GK_TICKLESS                 0
+#define GK_TICKLESS                 1
 #define GK_CUR_THREAD_IN_SYSRAM     1
 #define GK_THREAD_LIST_IN_SYSRAM    0
 #define GK_DYNAMIC_SYSTICK          1
