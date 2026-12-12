@@ -161,7 +161,17 @@ class VirtQueue
         int assert_signal(uint16_t idx);
         int push_avail(uint16_t idx);
         uint32_t used_flags();
-        std::pair<ssize_t, uint32_t> pop_used();
+
+        struct used_ret
+        {
+            bool avail = false;
+            uint32_t idx;
+            uint32_t len;
+
+            used_ret() = default;
+            used_ret(uint32_t idx, uint32_t len);
+        };
+        used_ret pop_used();
 };
 
 class VirtioDevice

@@ -112,13 +112,13 @@ int VirtioDevice::Interrupt()
         {
             while(true)
             {
-                auto [ idx, len ] = dq.pop_used();
-                if(idx < 0)
+                auto ur = dq.pop_used();
+                if(!ur.avail)
                 {
                     break;
                 }
                 //klog("virtio: blk: popped idx %u, len %u\n", idx, len);
-                dq.assert_signal(idx);
+                dq.assert_signal(ur.idx);
             }
         }
     }

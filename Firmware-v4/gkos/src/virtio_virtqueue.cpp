@@ -242,25 +242,27 @@ int VirtQueue::set_signal(uint16_t idx, SimpleSignal *ss)
     return 0;
 }
 
-std::pair<ssize_t, uint32_t> VirtQueue::pop_used()
+VirtQueue::used_ret VirtQueue::pop_used()
 {
     CriticalGuard cg(sl_used);
     if(!pmb.valid)
-        return std::make_pair(-1, 0);
+        return used_ret();
     
     auto used = (volatile vq_used *)(vaddr + off_used);
 
     if(last_used_val == used->idx)
     {
-        return std::make_pair(-1, 0);
+        return used_ret();
     }
     //klog("virtio: queue: pop last_used: %u -> used: %u\n", last_used_val, used->idx);
     auto ret_idx = last_used_val;
     last_used_val++;
 
-    return std::make_pair((ssize_t)used->ring[ret_idx % nentries].id,
-        (uint32_t)used->ring[ret_idx % nentries].len);
+    return used_ret(used->ring[ret_idx % nentries].id,
+        used->ring[ret_idx % nentries].len);
 }
+
+VirtQueue::used_ret::used_ret(uint32_t _idx, uint32_t _len) : avail(true), idx(_idx), len(_len) {}
 
 int VirtQueue::assert_signal(uint16_t idx)
 {
