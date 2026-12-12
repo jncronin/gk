@@ -205,11 +205,9 @@ int VirtQueue::push_avail(uint16_t idx)
     
     auto avail = (volatile vq_avail *)(vaddr + off_avail);
 
-    avail->ring[avail->idx] = idx;
-    auto next_idx = avail->idx + 1U;
-    if(next_idx >= nentries)
-        next_idx = 0;
-    avail->idx = next_idx;
+    avail->ring[avail->idx % nentries] = idx;
+    uint16_t next_idx = avail->idx + 1U;
+    avail->idx = next_idx;  // don't wrap avail on queue size, it wraps on uint16_t size instead
 
     return 0;
 }
@@ -253,11 +251,9 @@ std::pair<ssize_t, uint32_t> VirtQueue::pop_used()
     klog("virtio: queue: pop last_used: %u -> used: %u\n", last_used_val, used->idx);
     auto ret_idx = last_used_val;
     last_used_val++;
-    if(last_used_val >= nentries)
-        last_used_val = 0;
 
-    return std::make_pair((ssize_t)used->ring[ret_idx].id,
-        (uint32_t)used->ring[ret_idx].len);
+    return std::make_pair((ssize_t)used->ring[ret_idx % nentries].id,
+        (uint32_t)used->ring[ret_idx % nentries].len);
 }
 
 int VirtQueue::assert_signal(uint16_t idx)
