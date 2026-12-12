@@ -118,35 +118,6 @@ std::string VirtioBlkDevice::name()
     return vblk_name;
 }
 
-int VirtioBlkDevice::Interrupt()
-{
-    //klog("virtio: blk: IRQ\n");
-
-    auto stat = d->interruptstatus;
-
-    if(stat & 0x1)
-    {
-        for(auto &dq : q)
-        {
-            while(true)
-            {
-                auto [ idx, len ] = dq.pop_used();
-                if(idx < 0)
-                {
-                    break;
-                }
-                //klog("virtio: blk: popped idx %u, len %u\n", idx, len);
-                dq.assert_signal(idx);
-            }
-        }
-    }
-
-    d->interruptack = stat;
-    DMB();
-
-    return 0;
-}
-
 bool VirtioBlkDevice::ready()
 {
     return is_ready;

@@ -102,7 +102,31 @@ std::string VirtioDevice::Name()
 
 int VirtioDevice::Interrupt()
 {
-    return -1;
+    //klog("virtio: blk: IRQ\n");
+
+    auto stat = d->interruptstatus;
+
+    if(stat & 0x1)
+    {
+        for(auto &dq : q)
+        {
+            while(true)
+            {
+                auto [ idx, len ] = dq.pop_used();
+                if(idx < 0)
+                {
+                    break;
+                }
+                //klog("virtio: blk: popped idx %u, len %u\n", idx, len);
+                dq.assert_signal(idx);
+            }
+        }
+    }
+
+    d->interruptack = stat;
+    DMB();
+
+    return 0;
 }
 
 void VirtioDevice::EnableInterrupt(bool en)

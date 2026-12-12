@@ -204,7 +204,6 @@ class VirtioBlkDevice : public VirtioDevice,
         ~VirtioBlkDevice();
         int Reset();
         int Status();
-        int Interrupt();
         std::string Name();
 
         bool ready();
