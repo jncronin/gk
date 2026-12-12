@@ -121,26 +121,28 @@ std::string VirtioBlkDevice::name()
 int VirtioBlkDevice::Interrupt()
 {
     //klog("virtio: blk: IRQ\n");
-    auto &dq = q[0];
 
     auto stat = d->interruptstatus;
-    d->interruptack = stat;
-    DMB();
 
     if(stat & 0x1)
     {
-        CriticalGuard cg(sl);
-        while(true)
+        for(auto &dq : q)
         {
-            auto [ idx, len ] = dq.pop_used();
-            if(idx < 0)
+            while(true)
             {
-                break;
+                auto [ idx, len ] = dq.pop_used();
+                if(idx < 0)
+                {
+                    break;
+                }
+                //klog("virtio: blk: popped idx %u, len %u\n", idx, len);
+                dq.assert_signal(idx);
             }
-            //klog("virtio: blk: popped idx %u, len %u\n", idx, len);
-            dq.assert_signal(idx);
         }
     }
+
+    d->interruptack = stat;
+    DMB();
 
     return 0;
 }
@@ -167,6 +169,7 @@ size_t VirtioBlkDevice::block_size()
 
 int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_address, bool is_read)
 {
+    MutexGuard mg(*m);
     if(!is_ready)
     {
         if(Reset() < 0)
@@ -178,7 +181,6 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
     //klog("virtio: blk: begin %s @ block %zu, count: %zu\n", is_read ? "read" : "write", block_start, block_count);
 
     ThreadDeletionPreventionGuard tdpg;
-    CriticalGuard cg(sl);
 
     if(!is_read && ro)
     {
@@ -226,7 +228,7 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
     }
     DSB();
 
-    cg.unlock();
+    mg.unlock();
 
     // wait for completion
     while(true) {

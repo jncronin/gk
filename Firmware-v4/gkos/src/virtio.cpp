@@ -78,6 +78,7 @@ VirtioDevice::VirtioDevice(unsigned int mmio_id)
     {
         id = (int)mmio_id;
         d = &mmios[mmio_id];
+        m = MutexList.Create();
 
         gic_set_handler(IRQ_BASE + mmio_id, virtio_irq_handler, this);
         gic_set_target(IRQ_BASE + mmio_id, GIC_ENABLED_CORES);

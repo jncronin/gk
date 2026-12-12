@@ -126,6 +126,8 @@ int init_virtio();
 class VirtQueue
 {
     protected:
+        Spinlock sl_desc, sl_used, sl_avail, sl_waits;
+
         PMemBlock pmb = InvalidPMemBlock();
         uintptr_t vaddr = 0;
         Bitmap<0> bmp;
@@ -139,7 +141,7 @@ class VirtQueue
 
         std::unique_ptr<SimpleSignal*[]> wait_signals;
 
-    public:
+    public:        
         VirtQueue(size_t queue_entries);
         ~VirtQueue();
 
@@ -165,7 +167,7 @@ class VirtQueue
 class VirtioDevice
 {
     protected:
-        Spinlock sl;    // acquired both by user code and isr, so cannot use a mutex
+        PMutex m;
 
         volatile virtio_mmio_dev *d;
         int id;

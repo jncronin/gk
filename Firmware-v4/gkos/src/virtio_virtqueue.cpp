@@ -154,6 +154,7 @@ size_t VirtQueue::total_len() const
 
 int VirtQueue::alloc_descs(unsigned int n, uint16_t *res)
 {
+    CriticalGuard cg(sl_desc);
     bool success = true;
 
     // store all allocated descriptors somewhere (the out *res argument), so we
@@ -187,6 +188,7 @@ int VirtQueue::alloc_descs(unsigned int n, uint16_t *res)
 
 int VirtQueue::free_descs(unsigned int n, const uint16_t *res)
 {
+    CriticalGuard cg(sl_desc);
     for(auto i = 0u; i < n; i++)
         bmp.SetBit(res[i]);
     return (int)n;
@@ -194,12 +196,14 @@ int VirtQueue::free_descs(unsigned int n, const uint16_t *res)
 
 uint32_t VirtQueue::used_flags()
 {
+    CriticalGuard cg(sl_used);
     auto used = (volatile vq_used *)(vaddr + off_used);
     return used->flags;
 }
 
 int VirtQueue::push_avail(uint16_t idx)
 {
+    CriticalGuard cg(sl_avail);
     if(!pmb.valid)
         return -1;
     
@@ -229,6 +233,7 @@ int VirtQueue::set_desc(uint16_t idx, uint64_t addr, uint32_t len, uint16_t flag
 
 int VirtQueue::set_signal(uint16_t idx, SimpleSignal *ss)
 {
+    CriticalGuard cs(sl_waits);
     if(!wait_signals)
         return -1;
     if(idx >= total_len())
@@ -239,6 +244,7 @@ int VirtQueue::set_signal(uint16_t idx, SimpleSignal *ss)
 
 std::pair<ssize_t, uint32_t> VirtQueue::pop_used()
 {
+    CriticalGuard cg(sl_used);
     if(!pmb.valid)
         return std::make_pair(-1, 0);
     
@@ -258,6 +264,7 @@ std::pair<ssize_t, uint32_t> VirtQueue::pop_used()
 
 int VirtQueue::assert_signal(uint16_t idx)
 {
+    CriticalGuard cg(sl_waits);
     if(idx >= total_len())
         return -1;
     
