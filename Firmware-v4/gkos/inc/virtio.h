@@ -158,6 +158,7 @@ class VirtQueue
         int set_signal(uint16_t idx, SimpleSignal *ss);
         int assert_signal(uint16_t idx);
         int push_avail(uint16_t idx);
+        uint32_t used_flags();
         std::pair<ssize_t, uint32_t> pop_used();
 };
 

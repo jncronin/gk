@@ -156,7 +156,7 @@ int VirtQueue::alloc_descs(unsigned int n, uint16_t *res)
 {
     bool success = true;
 
-    // store all allocated descriptors somewhere, so we
+    // store all allocated descriptors somewhere (the out *res argument), so we
     //  can free them afterwards if one failed
     for(auto i = 0u; i < n; i++)
     {
@@ -192,6 +192,12 @@ int VirtQueue::free_descs(unsigned int n, const uint16_t *res)
     return (int)n;
 }
 
+uint32_t VirtQueue::used_flags()
+{
+    auto used = (volatile vq_used *)(vaddr + off_used);
+    return used->flags;
+}
+
 int VirtQueue::push_avail(uint16_t idx)
 {
     if(!pmb.valid)
@@ -200,9 +206,10 @@ int VirtQueue::push_avail(uint16_t idx)
     auto avail = (volatile vq_avail *)(vaddr + off_avail);
 
     avail->ring[avail->idx] = idx;
-    avail->idx = avail->idx + 1;
-    if(avail->idx >= nentries)
-        avail->idx = 0;
+    auto next_idx = avail->idx + 1U;
+    if(next_idx >= nentries)
+        next_idx = 0;
+    avail->idx = next_idx;
 
     return 0;
 }
@@ -243,6 +250,7 @@ std::pair<ssize_t, uint32_t> VirtQueue::pop_used()
     {
         return std::make_pair(-1, 0);
     }
+    klog("virtio: queue: pop last_used: %u -> used: %u\n", last_used_val, used->idx);
     auto ret_idx = last_used_val;
     last_used_val++;
     if(last_used_val >= nentries)

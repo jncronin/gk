@@ -34,6 +34,9 @@ VirtioBlkDevice::VirtioBlkDevice(unsigned int mmio_id) :
 
 int VirtioBlkDevice::Reset()
 {
+    d->status = 0;
+    DSB();
+
     // we support these
     d->status = VIRTIO_STATUS_ACKNOWLEDGE;
     d->status = VIRTIO_STATUS_DRIVER;
@@ -121,22 +124,23 @@ int VirtioBlkDevice::Interrupt()
     auto &dq = q[0];
 
     auto stat = d->interruptstatus;
+    d->interruptack = stat;
+    DMB();
 
     if(stat & 0x1)
     {
         CriticalGuard cg(sl);
         while(true)
         {
-            auto [ idx, _ ] = dq.pop_used();
+            auto [ idx, len ] = dq.pop_used();
             if(idx < 0)
             {
                 break;
             }
+            klog("virtio: blk: popped idx %u, len %u\n", idx, len);
             dq.assert_signal(idx);
         }
     }
-
-    d->interruptack = d->interruptstatus;
 
     return 0;
 }
@@ -171,6 +175,8 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
         }
     }
 
+    klog("virtio: blk: begin %s @ block %zu, count: %zu\n", is_read ? "read" : "write", block_start, block_count);
+
     ThreadDeletionPreventionGuard tdpg;
     CriticalGuard cg(sl);
 
@@ -188,6 +194,7 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
         klog("virtio: blk: alloc_descs failed\n");
         return -1;
     }
+    klog("virtio: blk: alloc desc %u, %u, %u\n", desc[0], desc[1], desc[2]);
 
     // populate the header first
     auto paddr_hdr = pmb_headers.base + desc[0] * sizeof(virtio_blk_mmio_header);
@@ -210,9 +217,13 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
 
     // update the avail buffer (driver -> device) with the head of the desc chain
     dq.push_avail(desc[0]);
+    DSB();
 
     // ping the device
-    d->queuenotify = 0;
+    if(dq.used_flags() == 0)
+    {
+        d->queuenotify = 0;
+    }
     DSB();
 
     cg.unlock();
@@ -230,6 +241,7 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
 
             // free out descriptor chain
             dq.free_descs(3, desc);
+            klog("virtio: blk: free desc %u, %u, %u\n", desc[0], desc[1], desc[2]);
 
             return res;
         }
