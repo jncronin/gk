@@ -347,8 +347,11 @@ int net_ip_get_hardware_address_and_send(pbuf_t buf,
     {
         // decorate and send direct
 
+#if DEBUG_NET
         klog("net: send direct size %u to %s as hwaddr is known (%s)\n", buf->GetSize(),
             actdest.ToString().c_str(), hwaddr.ToString().c_str());
+#endif
+
         route->addr.iface->SendEthernetPacket(buf, hwaddr, IPPROTO_IP, release_buffer);
         return NET_OK;
     }
@@ -364,8 +367,10 @@ int net_ip_get_hardware_address_and_send(pbuf_t buf,
             .release_buffer = release_buffer
         };
 
+#if DEBUG_NET
         klog("net: arp request sent for %s, queueing message of length %u\n",
             actdest.ToString().c_str(), buf->GetSize());
+#endif
 
         net_queue_msg(msg);
 

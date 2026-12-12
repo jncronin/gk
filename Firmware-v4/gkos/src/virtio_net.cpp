@@ -154,8 +154,11 @@ int VirtioNetDevice::SendEthernetPacket(pbuf_t buf, const HwAddr &dest, uint16_t
 
     // Make sure the device can see the data
     CleanA35Cache((uintptr_t)buf->Ptr(), buf->GetSize(), CacheType_t::Data, true);
+
+#ifdef DEBUG_NET
     klog("virtio: net: sending packet at %p virt, %p phys, len %zu\n",
         buf->Ptr(), vmem_vaddr_to_paddr_quick((uintptr_t)buf->Ptr()), buf->GetSize());
+#endif
 
     // Get free descriptor and send to device, if able
     MutexGuard mg(*m);
@@ -289,8 +292,10 @@ int VirtioNetDevice::RecvThread()
         VirtQueue::used_ret ur;
         if(recv_q.Pop(&ur))
         {
+#if DEBUG_NET
             klog("virtio: net: packet received: %u, %u\n",
                 ur.idx, ur.len);
+#endif
 
             mg.relock();
             // release the virtqueue desc
@@ -304,8 +309,10 @@ int VirtioNetDevice::RecvThread()
                 // found a valid receive pbuf - process it
                 auto pbuf = iter->second;
 
+#if DEBUG_NET
                 klog("virtio: net: packet pbuf %p virt, %p phys\n", pbuf->Ptr(),
                     vmem_vaddr_to_paddr_quick((uintptr_t)pbuf->Ptr()));
+#endif
 
                 InvalidateA35Cache((uintptr_t)pbuf->Ptr(), ur.len, CacheType_t::Data, true);
                 
@@ -359,13 +366,17 @@ int VirtioNetDevice::SendThread()
         VirtQueue::used_ret ur;
         if(send_complete_q.Pop(&ur))
         {
+#if DEBUG_NET
             klog("virtio: net: packet send completed: %u, %u\n", ur.idx, ur.len);
+#endif
 
             MutexGuard mg(*m);
             auto iter = send_map.find((uint16_t)ur.idx);
             if(iter != send_map.end())
             {
+#if DEBUG_NET
                 klog("virtio: net: releasing pbuf %p\n", iter->second);
+#endif
                 net_deallocate_pbuf(iter->second);
                 send_map.erase(iter);
             }
