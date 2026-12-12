@@ -557,6 +557,7 @@ int setsockopt(int sockfd, int level, int option_name, const void *opt_val, sock
 ssize_t SocketData::Packetize(const void *buf, size_t len, size_t maxpacket)
 {
     size_t n_sent = 0;
+    doffset = 0;
     while(n_sent < len)
     {
         auto n_left = len - n_sent;
@@ -573,9 +574,56 @@ ssize_t SocketData::Packetize(const void *buf, size_t len, size_t maxpacket)
         else
             break;
     }
+    dlen = n_sent;
 
     if(!n_sent)
         return -1;
     else
         return (ssize_t)n_sent;
+}
+
+ssize_t SocketData::Unpacketize(void *buf, size_t n) const
+{
+    if(n > dlen)
+    {
+        klog("net: socketdata: unpacketize: n > dlen (%zu vs %zu)\n", n, dlen);
+        return -1;
+    }
+
+    size_t n_recv = 0;
+    auto cdoffset = doffset;
+    auto dst = (char *)buf;
+    for(const auto &pkt : d)
+    {
+        /* Skip any packets at the start that are not relevant */
+        if(cdoffset >= pkt->GetSize())
+        {
+            cdoffset -= pkt->GetSize();
+            continue;
+        }
+
+        auto pkt_size = pkt->GetSize() - cdoffset;
+        if(pkt_size > (n - n_recv))
+        {
+            pkt_size = n - n_recv;
+        }
+
+        memcpy(&dst[n_recv], pkt->Ptr(cdoffset), pkt_size);
+        n_recv += pkt_size;
+
+        /* After the first incomplete packet, all the rest start at 0 */
+        cdoffset = 0;
+    }
+
+    return n_recv;
+}
+
+int SocketData::Free()
+{
+    for(auto &pkt : d)
+    {
+        net_deallocate_pbuf(pkt);
+    }
+    d.clear();
+    return 0;
 }

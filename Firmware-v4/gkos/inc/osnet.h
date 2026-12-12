@@ -303,6 +303,9 @@ class SocketData
         ssize_t Packetize(const void *buf, size_t n, size_t maxpacket);
         ssize_t Unpacketize(void *buf, size_t n) const;
         int Free();
+
+        size_t doffset = 0;
+        size_t dlen = 0;
 };
 
 // messages to be processed by net server
