@@ -2,6 +2,7 @@
 #include "logger.h"
 #include "vmem.h"
 #include "gic.h"
+#include "osnet.h"
 #include <memory>
 
 #define NUM_VIRTIOS     32U
@@ -11,6 +12,8 @@
 static volatile virtio_mmio_dev *mmios = (volatile virtio_mmio_dev *)(PMEM_TO_VMEM_DEVICE(MMIO_BASE));
 static std::shared_ptr<VirtioDevice> vdevs[NUM_VIRTIOS] = { 0 };
 extern std::shared_ptr<BlockDevice> sd_dev;
+
+std::vector<std::shared_ptr<NetInterface>> virtio_ifs;
 
 // as per https://docs.oasis-open.org/virtio/virtio/v1.1/virtio-v1.1.html
 
@@ -31,13 +34,21 @@ int init_virtio()
             continue;
         }
 
-        klog("virtio: idx: %u, found devtype: %u, vendorid: %x, maxqueue: %u\n",
-            i, mmios[i].deviceid, mmios[i].vendorid, mmios[i].queuenummax);
+        klog("virtio: idx: %u, found devtype: %u, vendorid: %x, maxqueue: %u, features:%x\n",
+            i, mmios[i].deviceid, mmios[i].vendorid, mmios[i].queuenummax, mmios[i].devicefeatures);
 
         // perform init based upon dev type
 
         switch(mmios[i].deviceid)
         {
+            case 1:
+                {
+                    auto netdev = std::make_shared<VirtioNetDevice>(i);
+                    virtio_ifs.push_back(netdev);
+                    vdevs[i] = netdev;
+                }
+                break;
+
             case 2:
                 {
                     auto blkdev = std::make_shared<VirtioBlkDevice>(i);
@@ -118,7 +129,7 @@ int VirtioDevice::Interrupt()
                     break;
                 }
                 //klog("virtio: blk: popped idx %u, len %u\n", idx, len);
-                dq.assert_signal(ur.idx);
+                dq.assert_signal(ur.idx, ur.len);
             }
         }
     }
@@ -163,4 +174,21 @@ int VirtioDevice::InitQueues(unsigned int nq)
     }
 
     return (int)nq;
+}
+
+int VirtioDevice::NegotiateFeatures(const uint32_t *handled_features,
+    size_t npages)
+{
+    for(size_t i = 0; i < npages; i++)
+    {
+        d->devicefeaturessel = i;
+        d->driverfeaturessel = i;
+
+        auto cur_act_features = d->devicefeatures & handled_features[i];
+        d->driverfeatures = cur_act_features;
+
+        act_features.push_back(cur_act_features);
+    }
+
+    return 0;
 }

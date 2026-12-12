@@ -397,10 +397,17 @@ int net_ip_delete_routes_for_iface(const NetInterface *iface)
     return 0;
 }
 
-static int net_ip_get_route_for_address_int(const IP4Addr &addr, IP4Route *route)
+static int net_ip_get_route_for_address_int(const IP4Addr &addr, IP4Route *route, int niter = 0)
 {
     const IP4Route *best_route = nullptr;
     int cur_metric = std::numeric_limits<int>::max();
+
+    if(niter > 32)
+    {
+        klog("net: ip_get_route_for_address_int: potential infinite recursion for %s\n",
+            addr.ToString().c_str());
+        return NET_NOROUTE;
+    }
 
     for(const auto &r : routes)
     {
@@ -432,7 +439,7 @@ static int net_ip_get_route_for_address_int(const IP4Addr &addr, IP4Route *route
     else
     {
         // find the route to the gateway
-        return net_ip_get_route_for_address_int(best_route->addr.gw, route);
+        return net_ip_get_route_for_address_int(best_route->addr.gw, route, niter + 1);
     }
 }
 

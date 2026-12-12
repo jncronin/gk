@@ -54,7 +54,7 @@ void NetInterface::RunTaskLoop()
     while(true)
     {
         netiface_msg msg;
-        if(events.Pop(&msg, kernel_time_from_ms(200)))
+        while(events.Pop(&msg, kernel_time_from_ms(200)))
         {
             switch(msg.msg_type)
             {
@@ -82,7 +82,7 @@ void NetInterface::RunTaskLoop()
                     break;
 
                 case netiface_msg::netiface_msg_type::IPAssigned:
-                    klog("net: %s IP assigned\n", Name().c_str());
+                    klog("net: %s IP assigned: %s\n", Name().c_str(), msg.addr.ToString().c_str());
                     has_ip = true;
 
                     for(auto &cs : OnIPAssign)
@@ -113,8 +113,31 @@ void NetInterface::RunTaskLoop()
         {
             if(!DynamicIP)
             {
-                StaticIP.iface = this;
-                net_set_ip_address(StaticIP);
+                // remove gw from local address - not required for local routing
+                IP4Address addr = StaticIP;
+                addr.gw = 0U;
+                net_set_ip_address(addr);
+
+                // add direct route to local net
+                IP4Route route;
+                route.addr = addr;
+                route.metric = 50;
+                net_ip_add_route(route);
+
+                // add default route
+                if(StaticIP.gw != 0U)
+                {
+                    IP4Address gw_addr;
+                    gw_addr.iface = this;
+                    gw_addr.addr = 0U;
+                    gw_addr.nm = 0U;
+                    gw_addr.gw = StaticIP.gw;
+
+                    IP4Route def_route;
+                    def_route.addr = gw_addr;
+                    def_route.metric = 60;
+                    net_ip_add_route(def_route);
+                }
             }
             else
             {
@@ -173,6 +196,8 @@ int NetInterface::HardwareEvent(const netiface_msg &)
 int NetInterface::Activate()
 {
     active = true;
+    connected = true;
+    events.Push({ .msg_type = netiface_msg::netiface_msg_type::LinkUp });
     return 0;
 }
 

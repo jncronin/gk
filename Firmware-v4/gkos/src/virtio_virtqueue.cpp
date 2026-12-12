@@ -57,7 +57,8 @@ VirtQueue::VirtQueue(size_t _nentries)
         return;
 
     wait_signals = std::make_unique<SimpleSignal *[]>(nentries);
-    if(!wait_signals)
+    wait_queues = std::make_unique<used_q_t *[]>(nentries);
+    if(!wait_signals || !wait_queues)
     {
         Pmem.release(pmb);
         return;
@@ -113,6 +114,7 @@ VirtQueue::VirtQueue(VirtQueue &&other)
     last_used_val = other.last_used_val;
     other.last_used_val = 0;
     wait_signals = std::move(other.wait_signals);
+    wait_queues = std::move(other.wait_queues);
     nentries = other.nentries;
     other.nentries = 0;
     off_avail = other.off_avail;
@@ -216,6 +218,25 @@ int VirtQueue::push_avail(uint16_t idx)
     return 0;
 }
 
+int VirtQueue::push_avail(const std::vector<uint16_t> &idxs)
+{
+    CriticalGuard cg(sl_avail);
+    if(!pmb.valid)
+        return -1;
+    
+    auto avail = (volatile vq_avail *)(vaddr + off_avail);
+
+    auto cur_idx = avail->idx;
+    for(const auto idx : idxs)
+    {
+        avail->ring[cur_idx % nentries] = idx;
+        cur_idx++;
+    }
+    avail->idx = cur_idx;  // don't wrap avail on queue size, it wraps on uint16_t size instead
+
+    return 0;
+}
+
 int VirtQueue::set_desc(uint16_t idx, uint64_t addr, uint32_t len, uint16_t flags, uint16_t next)
 {
     if(!pmb.valid)
@@ -242,6 +263,17 @@ int VirtQueue::set_signal(uint16_t idx, SimpleSignal *ss)
     return 0;
 }
 
+int VirtQueue::set_queue(uint16_t idx, used_q_t *q)
+{
+    CriticalGuard cs(sl_waits);
+    if(!wait_signals)
+        return -1;
+    if(idx >= total_len())
+        return -1;
+    wait_queues[idx] = q;
+    return 0;
+}
+
 VirtQueue::used_ret VirtQueue::pop_used()
 {
     CriticalGuard cg(sl_used);
@@ -264,7 +296,7 @@ VirtQueue::used_ret VirtQueue::pop_used()
 
 VirtQueue::used_ret::used_ret(uint32_t _idx, uint32_t _len) : avail(true), idx(_idx), len(_len) {}
 
-int VirtQueue::assert_signal(uint16_t idx)
+int VirtQueue::assert_signal(uint16_t idx, uint32_t len)
 {
     CriticalGuard cg(sl_waits);
     if(idx >= total_len())
@@ -275,6 +307,14 @@ int VirtQueue::assert_signal(uint16_t idx)
     {
         wait_signals[idx] = nullptr;
         css->Signal();
+    }
+
+    auto cq = wait_queues[idx];
+    if(cq)
+    {
+        wait_queues[idx] = nullptr;
+        used_ret ur(idx, len);
+        cq->Push(ur);
     }
 
     return 0;

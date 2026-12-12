@@ -6,6 +6,7 @@
 #include "osmutex.h"
 #include "sync_primitive_locks.h"
 #include "bitmap.h"
+#include "osnet.h"
 
 #ifndef DMB
 #define DMB() __asm__ volatile("dmb st\n" ::: "memory")
@@ -20,6 +21,9 @@
 #define VIRTIO_STATUS_FEATURES_OK           8
 #define VIRTIO_STATUS_DRIVER_OK             4
 #define VIRTIO_STATUS_DEVICE_NEEDS_RESET    64
+
+// page 2 flags
+#define VIRTIO_F_VERSION_1  (1U << 0)
 
 struct virtio_mmio_dev
 {
@@ -125,6 +129,18 @@ int init_virtio();
 
 class VirtQueue
 {
+    public:
+        struct used_ret
+        {
+            bool avail = false;
+            uint32_t idx;
+            uint32_t len;
+
+            used_ret() = default;
+            used_ret(uint32_t idx, uint32_t len);
+        };
+        using used_q_t = Queue<used_ret>;
+
     protected:
         Spinlock sl_desc, sl_used, sl_avail, sl_waits;
 
@@ -140,6 +156,7 @@ class VirtQueue
         uint16_t last_used_val = 0;
 
         std::unique_ptr<SimpleSignal*[]> wait_signals;
+        std::unique_ptr<used_q_t*[]> wait_queues;
 
     public:        
         VirtQueue(size_t queue_entries);
@@ -158,19 +175,12 @@ class VirtQueue
 
         int set_desc(uint16_t idx, uint64_t addr, uint32_t len, uint16_t flags, uint16_t next = 0);
         int set_signal(uint16_t idx, SimpleSignal *ss);
-        int assert_signal(uint16_t idx);
+        int set_queue(uint16_t idx, used_q_t *q);
+        int assert_signal(uint16_t idx, uint32_t len = 0);
         int push_avail(uint16_t idx);
+        int push_avail(const std::vector<uint16_t> &idxs);
         uint32_t used_flags();
 
-        struct used_ret
-        {
-            bool avail = false;
-            uint32_t idx;
-            uint32_t len;
-
-            used_ret() = default;
-            used_ret(uint32_t idx, uint32_t len);
-        };
         used_ret pop_used();
 };
 
@@ -187,6 +197,10 @@ class VirtioDevice
         int InitQueues(unsigned int nqueues = 1);
 
         bool is_ready = false;
+
+        std::vector<uint32_t> act_features;
+        int NegotiateFeatures(const uint32_t *handled_features,
+            size_t npages);
 
     public:
         virtual int Reset();
@@ -221,6 +235,36 @@ class VirtioBlkDevice : public VirtioDevice,
         size_t block_size();
         size_t block_count();
         int transfer(size_t block_start, size_t block_count, void *mem_address, bool is_read);
+};
+
+class VirtioNetDevice : public VirtioDevice, public NetInterface
+{
+    protected:
+        unsigned int vnet_id;
+        std::string vnet_name;
+
+        id_t recv_thread = 0, send_thread = 0;
+
+        VirtQueue::used_q_t recv_q, send_complete_q;
+
+        std::map<uint16_t, pbuf_t> recv_map;
+        std::map<uint16_t, pbuf_t> send_map;
+
+        int QueueRecvBuffer();
+
+    public:
+        int Reset();
+        int Status();
+        int Activate();
+
+        int SendEthernetPacket(pbuf_t, const HwAddr &dest, uint16_t ethertype,
+            bool release_buffer);
+        std::string DeviceName() const;
+
+        int RecvThread();
+        int SendThread();
+
+        VirtioNetDevice(unsigned int mmio_id);
 };
 
 #endif

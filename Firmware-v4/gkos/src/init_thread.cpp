@@ -114,6 +114,27 @@ void *init_thread(void *)
     }
 #endif
 
+#if GK_ENABLE_NETWORK
+    if(gbi.btype == gkos_boot_interface::board_type::QEMU)
+    {
+        extern std::vector<std::shared_ptr<NetInterface>> virtio_ifs;
+
+        uint32_t ipaddr = 0xc0a86402;       // 192.168.0.2 backwards
+
+        for(auto &vif : virtio_ifs)
+        {
+            vif->DynamicIP = false;
+            vif->StaticIP.addr = IP4Addr(__bswap32(ipaddr++));
+            vif->StaticIP.gw = IP4Addr(__bswap32(0xc0a86401u));
+            vif->StaticIP.iface = vif.get();
+            vif->StaticIP.nm = IP4Addr(__bswap32(0xffffff00u));
+
+            net_register_interface(vif.get());
+            vif->SetActive(true);
+        }
+    }
+#endif
+
     // start gksupervisor
     auto proc_fd = OpenFile("/gksupervisor-0.1.1-gk/bin/gksupervisor", O_RDONLY, 0, &errno);
     //auto proc_fd = syscall_open("/glgears-0.1.1-gkv4/bin/glgears", O_RDONLY, 0, &errno);

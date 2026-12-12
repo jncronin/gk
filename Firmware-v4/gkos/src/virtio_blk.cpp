@@ -16,7 +16,10 @@ static std::atomic_uint next_vblk_id = 0;
 #define VIRTIO_BLK_T_DISCARD            11 
 #define VIRTIO_BLK_T_WRITE_ZEROES       13
 
-#define HANDLED_FEATURES        (VIRTIO_BLK_F_RO)
+const constexpr uint32_t handled_features[] =
+{
+    VIRTIO_BLK_F_RO
+};
 
 struct virtio_blk_mmio_header
 {
@@ -45,15 +48,13 @@ int VirtioBlkDevice::Reset()
     d->devicefeaturessel = 0;
     d->driverfeaturessel = 0;
 
-    auto act_features = d->devicefeatures & HANDLED_FEATURES;
-    if(act_features & VIRTIO_BLK_F_RO)
-        ro = true;
-    else
-        ro = false;
-
-    // For now, just handle the default
-    d->driverfeatures = act_features;
-
+    if(NegotiateFeatures(handled_features,
+        sizeof(handled_features) / sizeof(handled_features)[0]) < 0)
+    {
+        klog("virtio: net: NegotiateFeatures failed\n");
+        return -1;
+    }
+    
     capacity = d->virtio_block_config.capacity;
     if(!capacity)
     {
