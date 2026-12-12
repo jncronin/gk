@@ -2,7 +2,7 @@
 #include "syscalls_int.h"
 #include "process.h"
 
-static inline int net_deferred_return(int retval, int *_errno)
+int net_deferred_return(int retval, int *_errno)
 {
     if(retval == -2)
     {
@@ -27,8 +27,7 @@ int Socket::BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno)
     return -1;
 }
 
-int Socket::RecvFromAsync(void *buf, size_t len, int flags,
-    struct sockaddr *src_addr, socklen_t *addrlen, int *_errno)
+int Socket::RecvFromAsync(SocketData *, int *_errno)
 {
     *_errno = ENOTSUP;
     return -1;
@@ -280,101 +279,19 @@ int syscall_recvfrom(int sockfd, void *buf, size_t len, int flags,
         return -1;
     }
 
-    /* If userspace call then we need to first get the socket data in kernel memory
-        (because net_ functions occur in a separate process) then copy back
-        to userspace on success. */
-    void *kbuf;
-    sockaddr *ksrc_addr;
-    socklen_t *kaddrlen;
-    if((uintptr_t)buf < UH_START)
-    {
-        kbuf = malloc(len);
-        if(!kbuf)
-        {
-            *_errno = ENOMEM;
-            return -1;
-        }
-        klog("recvfrom: allocate %zu bytes for kbuf @ %p\n", len, kbuf);
-    }
-    else
-    {
-        kbuf = (void *)buf;
-    }
-    if(src_addr && (uintptr_t)src_addr < UH_START)
-    {
-        if(!addrlen || !*addrlen)
-        {
-            if(kbuf && kbuf != buf)
-            {
-                free(kbuf);
-            }
-            *_errno = EINVAL;
-            return -1;
-        }
-        ksrc_addr = (sockaddr *)malloc(*addrlen);
-        klog("recvfrom: allocate %zu bytes for ksrc_addr @ %p\n", *addrlen, ksrc_addr);
-        if(!ksrc_addr)
-        {
-            if(kbuf && kbuf != buf)
-            {
-                free(kbuf);
-            }
-            *_errno = ENOMEM;
-            return -1;
-        }
-    }
-    else
-    {
-        ksrc_addr = src_addr;
-    }
-    if(addrlen && (uintptr_t)addrlen < UH_START)
-    {
-        kaddrlen = (socklen_t *)malloc(sizeof(socklen_t));
-        if(!kaddrlen)
-        {
-            if(kbuf && kbuf != buf)
-            {
-                free(kbuf);
-            }
-            if(ksrc_addr && ksrc_addr != src_addr)
-            {
-                free(ksrc_addr);
-            }
-            *_errno = ENOMEM;
-            return -1;
-        }
-        klog("recvfrom: allocate %zu bytes for kaddrlen @ %p\n", sizeof(socklen_t), kaddrlen);
-        *kaddrlen = *addrlen;
-    }
-    else
-    {
-        kaddrlen = addrlen;
-    }
-
+    SocketData sd;
+    sd.dlen = len;
     GetCurrentThreadForCore()->ss.Signal(SimpleSignal::Set, 0U);
-    auto ret = net_deferred_return(sck->RecvFromAsync(kbuf, len, flags, ksrc_addr, kaddrlen, _errno), _errno);
+    auto ret = net_deferred_return(sck->RecvFromAsync(&sd, _errno), _errno);
+    if(ret >= 0)
+    {
+        sd.Unpacketize(buf, (size_t)ret);
+        sd.Free();
 
-    // copy kernel buffers to userspace
-    if(kbuf && kbuf != buf)
-    {
-        if(ret >= 0)
-            memcpy(buf, kbuf, (size_t)ret);
-        klog("recvfrom: free kbuf @ %p\n", kbuf);
-        free(kbuf);
-    }
-    if(ksrc_addr && ksrc_addr != src_addr)
-    {
-        if(ret >= 0)
-            memcpy(src_addr, ksrc_addr, *kaddrlen);
-        klog("recvfrom: free ksrc_addr @ %p\n", ksrc_addr);
-        free(ksrc_addr);
-    }
-    if(kaddrlen && kaddrlen != addrlen)
-    {
-        if(ret >= 0)
-            *addrlen = *kaddrlen;
-        klog("recvfrom: free kaddrlen @ %p\n", kaddrlen);
-        free(kaddrlen);
+        if(src_addr && addrlen)
+        {
+            memcpy(src_addr, &sd.other, std::min(*addrlen, sd.other_len));
+        }
     }
 
     return ret;

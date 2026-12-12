@@ -501,40 +501,72 @@ void IP4Socket::HandleWaitingReads()
     read_waiting_thread rwt;
     while(read_waiting_threads.Peek(&rwt) && !recv_packets.empty())
     {
+        rwt.sd->doffset = 0;
         size_t nread = 0L;
-
-        IP4Addr from;
-        uint16_t from_port;
+        bool has_data = false;
 
         recv_packet * rp;
         while(recv_packets.Peek(&rp))
         {
+            has_data = true;
+
+            /* Need to handle recvfrom() with length 0.  For dgrams this causes
+                the received message to be deleted from the socket queue */
+
+            // Work out an offset for the first packet, if neccessary
+            if(rp->rptr)
+            {
+                if(rwt.sd->d.empty())
+                {
+                    rwt.sd->doffset = rp->rptr;
+                }
+                else
+                {
+                    // this is an error - the packets after the first in the buffer
+                    //  should not have rptr set
+                    klog("net: socket: non-initial packet with rptr set\n");
+                    rwt.sd->d.clear();
+                    rwt.sd->dlen = 0;
+                    rwt.t->ss_p.ival1 = -1;
+                    rwt.t->ss_p.ival2 = EPERM;
+                    rwt.t->ss.Signal();
+                    return;
+                }
+            }
+
+            // store the packet to the output buffer
+            rwt.sd->d.push_back(rp->buf);
+
             auto pkt_size = rp->buf->GetSize() - rp->rptr;
-            auto buf_addr = &reinterpret_cast<char *>(rwt.buf)[nread];
-            auto pkt_addr = rp->buf->Ptr(rp->rptr);
-            auto buf_size = rwt.n - nread;
+            auto buf_size = rwt.sd->dlen - nread;
 
             auto to_read = std::min(pkt_size, buf_size);
-
-            {
-                //SharedMemoryGuard(buf_addr, to_read, false, true);
-                memcpy(buf_addr, pkt_addr, to_read);
-            }
-
-            from = rp->from;
-            from_port = rp->from_port;
-
             rp->rptr += to_read;
-            if(rp->rptr >= rp->buf->GetSize())
-            {
-                // can remove buf
-                net_deallocate_pbuf(rp->buf);
-                recv_packets.Pop();
-            }
-
             nread += to_read;
 
-            if(nread >= rwt.n)
+            // store the from location, if any
+            auto saddr4 = reinterpret_cast<struct sockaddr_in *>(&rwt.sd->other);
+            saddr4->sin_family = AF_INET;
+            saddr4->sin_addr.s_addr = rp->from;
+            saddr4->sin_port = rp->from_port;
+
+            /* This packet can be removed from the queue if:
+                It is a dgram
+                or
+                It has been completely consumed by the read */
+            if(is_dgram || rp->rptr >= rp->buf->GetSize())
+            {
+                recv_packets.Pop();
+            }
+            else
+            {
+                /* If not, we have still added it to the out buffer.  
+                    A resultant Unpacketize()/Free() combo will free the pbufs if we don't
+                    reference them again here */
+                rp->buf->AddReference();
+            }
+
+            if(nread >= rwt.sd->dlen)
             {
                 break;
             }
@@ -543,23 +575,12 @@ void IP4Socket::HandleWaitingReads()
                 break;  // only one packet, else we may conflate packets from different peers
         }
 
-        if(nread)
+        if(has_data)
         {
-            // can return something to the waiting thread
-
-            if(rwt.srcaddr && rwt.addrlen && *rwt.addrlen >= sizeof(sockaddr_in))
-            {
-                //SharedMemoryGuard(rwt.srcaddr, sizeof(sockaddr_in), false, true);
-                auto addr = reinterpret_cast<sockaddr_in *>(rwt.srcaddr);
-                memset(addr, 0, sizeof(sockaddr_in));
-                addr->sin_family = AF_INET;
-                addr->sin_addr.s_addr = from;
-                addr->sin_port = from_port;
-                *rwt.addrlen = sizeof(sockaddr_in);
-            }
-
+            // can return something to the waiting thread, maybe even 0 if that was requested
             klog("net: transfer read packet of size %zu to process\n", nread);
 
+            rwt.sd->dlen = nread;
             rwt.t->ss_p.uval1 = nread;
             rwt.t->ss.Signal();
 

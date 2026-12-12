@@ -52,6 +52,8 @@ inline uint32_t htonl(uint32_t v)
     return __builtin_bswap32(v);
 }
 
+int net_deferred_return(int retval, int *_errno);
+
 class PBuf
 {
     protected:
@@ -496,8 +498,7 @@ class Socket : public std::enable_shared_from_this<Socket>
         bool reuseaddr = false;
 
         virtual int BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno);
-        virtual int RecvFromAsync(void *buf, size_t len, int flags,
-            struct sockaddr *src_addr, socklen_t *addrlen, int *_errno);
+        virtual int RecvFromAsync(SocketData *sd, int *_errno);
         virtual int SendToAsync(const void *buf, size_t len, int flags,
             const struct sockaddr *dest_addr, socklen_t addrlen, int *_errno);
         virtual int SendPendingData();
@@ -527,10 +528,7 @@ class IP4Socket : public Socket
         struct read_waiting_thread
         {
             Thread *t;
-            void *buf;
-            size_t n;
-            sockaddr *srcaddr;
-            socklen_t *addrlen;
+            SocketData *sd;
         };
         RingBuffer<read_waiting_thread, 8> read_waiting_threads;
 
@@ -622,8 +620,7 @@ class TCPSocket : public IP4Socket
         int BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno);
         int ListenAsync(int backlog, int *_errno);
         int AcceptAsync(sockaddr *addr, socklen_t *addrlen, int *_errno);
-        int RecvFromAsync(void *buf, size_t len, int flags,
-            struct sockaddr *src_addr, socklen_t *addrlen, int *_errno);
+        int RecvFromAsync(SocketData *sd, int *_errno);
         int SendToAsync(const void *buf, size_t len, int flags,
             const struct sockaddr *dest_addr, socklen_t addrlen, int *_errno);
         int CloseAsync(int *_errno);
@@ -639,8 +636,7 @@ class UDPSocket : public IP4Socket
         static std::shared_ptr<UDPSocket> MakeSocket();
 
         int BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno);
-        int RecvFromAsync(void *buf, size_t len, int flags,
-            struct sockaddr *src_addr, socklen_t *addrlen, int *_errno);
+        int RecvFromAsync(SocketData *sd, int *_errno);
 
         int SendToAsync(const void *buf, size_t len, int flags,
             const struct sockaddr *dest_addr, socklen_t addrlen, int *_errno);

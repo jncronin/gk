@@ -15,7 +15,16 @@ ssize_t SocketFile::Write(const char *buf, size_t count, int *_errno)
 
 ssize_t SocketFile::Read(char *buf, size_t count, int *_errno)
 {
-    return sck->RecvFromAsync(buf, count, 0, nullptr, nullptr, _errno);
+    SocketData sd;
+    sd.dlen = count;
+    GetCurrentThreadForCore()->ss.Signal(SimpleSignal::Set, 0U);
+    auto ret = net_deferred_return(sck->RecvFromAsync(&sd, _errno), _errno);
+    if(ret >= 0)
+    {
+        sd.Unpacketize(buf, count);
+        sd.Free();
+    }
+    return ret;
 }
 
 int SocketFile::Bind(void *addr, unsigned int addrlen, int *_errno)

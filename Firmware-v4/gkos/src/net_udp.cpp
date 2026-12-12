@@ -131,17 +131,12 @@ int UDPSocket::HandlePacket(pbuf_t buf, uint32_t src_addr, uint16_t src_port)
     }
 }
 
-int UDPSocket::RecvFromAsync(void *buf, size_t len, int flags,
-    struct sockaddr *src_addr, socklen_t *addrlen, int *_errno)
+int UDPSocket::RecvFromAsync(SocketData *sd, int *_errno)
 {
     CriticalGuard cg(sl);
 
     read_waiting_thread rwt;
-    rwt.t = GetCurrentThreadForCore();
-    rwt.buf = buf;
-    rwt.n = len;
-    rwt.srcaddr = src_addr;
-    rwt.addrlen = addrlen;
+    rwt.sd = sd;
 
     if(!read_waiting_threads.Write(rwt))
     {

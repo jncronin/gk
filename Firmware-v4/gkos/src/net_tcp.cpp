@@ -685,8 +685,7 @@ handle_fail:
     }
 }
 
-int TCPSocket::RecvFromAsync(void *buf, size_t len, int flags,
-            struct sockaddr *src_addr, socklen_t *addrlen, int *_errno)
+int TCPSocket::RecvFromAsync(SocketData *sd, int *_errno)
 {
     CriticalGuard cg(sl);
     if(state != Established)
@@ -698,10 +697,7 @@ int TCPSocket::RecvFromAsync(void *buf, size_t len, int flags,
     // blocking request
     read_waiting_thread rwt;
     rwt.t = GetCurrentThreadForCore();
-    rwt.buf = buf;
-    rwt.n = len;
-    rwt.srcaddr = src_addr;
-    rwt.addrlen = addrlen;
+    rwt.sd = sd;
 
     if(!read_waiting_threads.Write(rwt))
     {
