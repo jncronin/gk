@@ -248,7 +248,7 @@ std::pair<ssize_t, uint32_t> VirtQueue::pop_used()
     {
         return std::make_pair(-1, 0);
     }
-    klog("virtio: queue: pop last_used: %u -> used: %u\n", last_used_val, used->idx);
+    //klog("virtio: queue: pop last_used: %u -> used: %u\n", last_used_val, used->idx);
     auto ret_idx = last_used_val;
     last_used_val++;
 

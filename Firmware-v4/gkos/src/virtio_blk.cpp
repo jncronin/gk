@@ -16,7 +16,7 @@ static std::atomic_uint next_vblk_id = 0;
 #define VIRTIO_BLK_T_DISCARD            11 
 #define VIRTIO_BLK_T_WRITE_ZEROES       13
 
-#define HANDLED_FEATURES        (       VIRTIO_BLK_F_RO)
+#define HANDLED_FEATURES        (VIRTIO_BLK_F_RO)
 
 struct virtio_blk_mmio_header
 {
@@ -137,7 +137,7 @@ int VirtioBlkDevice::Interrupt()
             {
                 break;
             }
-            klog("virtio: blk: popped idx %u, len %u\n", idx, len);
+            //klog("virtio: blk: popped idx %u, len %u\n", idx, len);
             dq.assert_signal(idx);
         }
     }
@@ -175,7 +175,7 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
         }
     }
 
-    klog("virtio: blk: begin %s @ block %zu, count: %zu\n", is_read ? "read" : "write", block_start, block_count);
+    //klog("virtio: blk: begin %s @ block %zu, count: %zu\n", is_read ? "read" : "write", block_start, block_count);
 
     ThreadDeletionPreventionGuard tdpg;
     CriticalGuard cg(sl);
@@ -194,7 +194,7 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
         klog("virtio: blk: alloc_descs failed\n");
         return -1;
     }
-    klog("virtio: blk: alloc desc %u, %u, %u\n", desc[0], desc[1], desc[2]);
+    //klog("virtio: blk: alloc desc %u, %u, %u\n", desc[0], desc[1], desc[2]);
 
     // populate the header first
     auto paddr_hdr = pmb_headers.base + desc[0] * sizeof(virtio_blk_mmio_header);
@@ -231,7 +231,7 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
     // wait for completion
     while(true) {
         auto wret = ss.Wait(SimpleSignal::Set, 0U, clock_cur() +
-            kernel_time_from_ms(5000));
+            kernel_time_from_ms(500));
         if(wret)
         {
             // extract the result code from desc[2]
@@ -241,7 +241,7 @@ int VirtioBlkDevice::transfer(size_t block_start, size_t block_count, void *mem_
 
             // free out descriptor chain
             dq.free_descs(3, desc);
-            klog("virtio: blk: free desc %u, %u, %u\n", desc[0], desc[1], desc[2]);
+            //klog("virtio: blk: free desc %u, %u, %u\n", desc[0], desc[1], desc[2]);
 
             return res;
         }
