@@ -35,7 +35,9 @@
 
 int FileEvent::Signal(bool high)
 {
+#if DEBUG_POLL
     klog("event: signal %u: %d\n", evtype, high ? 1 : 0);
+#endif
     CriticalGuard cg(sl);
     if(!high)
     {
@@ -497,7 +499,9 @@ int syscall_poll(struct pollfd *fds, nfds_t nfds, const struct timespec *tout, i
     }
 
     auto ktout = tout ? (clock_cur() + *tout) : kernel_time_invalid();
+#if DEBUG_POLL
     klog("poll: begin wait\n");
+#endif
     while(true)
     {
         ew->Wait(ktout, epr);
@@ -528,11 +532,13 @@ int syscall_poll(struct pollfd *fds, nfds_t nfds, const struct timespec *tout, i
         if(fds[i].revents)
             nres++;
     }
+#if DEBUG_POLL
     klog("poll: end wait.  nres: %d\n", nres);
     for(nfds_t i = 0; i < nfds; i++)
     {
         klog("poll: %zu: %d = %u\n", i, fds[i].fd, fds[i].revents);
     }
+#endif
 
     return nres;
 }
