@@ -544,3 +544,32 @@ int SocketData::Free()
     d.clear();
     return 0;
 }
+
+size_t Socket::_FreeSendBufSpace()
+{
+    size_t pbuf_lim = (net_pbuf_nfree(NET_PBUF_POOL_SENDDATA) * 75 / 100) * NET_MAX_PACKET_SIZE;
+    size_t sck_lim = sendbufsize;
+    return std::min(pbuf_lim, sck_lim);
+}
+
+size_t Socket::_FreeRecvBufSpace()
+{
+    size_t pbuf_lim = (net_pbuf_nfree(NET_PBUF_POOL_READDATA) * 75 / 100) * NET_MAX_PACKET_SIZE;
+
+    /* Add up all packet sizes in the recv buffer */
+    recv_packet *pkts[recv_packets.maxsize()];
+    auto npkts = recv_packets.Peek(pkts, recv_packets.maxsize());
+    size_t sck_size = 0;
+    for(auto i = 0; i < npkts; i++)
+    {
+        sck_size += pkts[i]->buf->GetSize();
+    }
+    if(sck_size > sendbufsize)
+        sck_size = sendbufsize;
+
+    size_t sck_lim = sendbufsize - sck_size;
+
+    klog("net: socket: freerecvbufspace: pbuf_lim: %zu, sck_lim: %zu\n", pbuf_lim, sck_lim);
+
+    return std::min(pbuf_lim, sck_lim);
+}

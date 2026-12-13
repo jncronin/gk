@@ -120,7 +120,7 @@ int UDPSocket::HandlePacket(pbuf_t buf, uint32_t src_addr, uint16_t src_port)
     rp.from = src_addr;
     rp.from_port = src_port;
 
-    if(recv_packets.Write(rp))
+    if(buf->GetSize() <= _FreeRecvBufSpace() && recv_packets.Write(rp))
     {
         HandleWaitingReads();
         return NET_KEEPPACKET;

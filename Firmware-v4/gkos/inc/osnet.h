@@ -25,7 +25,7 @@
 #endif
 #define EOK 0
 
-#define GK_NET_SOCKET_BUFSIZE       4096
+#define GK_NET_SOCKET_RECVBUF_QUEUE_LENGTH      64
 
 #define SRAM4_DATA 
 
@@ -480,15 +480,21 @@ class Socket : public std::enable_shared_from_this<Socket>
     protected:
         Socket() = default;
 
+        size_t sendbufsize = 32768u;
+        size_t recvbufsize = 32768u;
+
     public:
         Spinlock sl;
+
+        virtual size_t _FreeSendBufSpace();
+        virtual size_t _FreeRecvBufSpace();
 
         FileEvent ev_in = FileEvent(POLLIN);
         FileEvent ev_out = FileEvent(POLLOUT);
         FileEvent ev_hup = FileEvent(POLLHUP);
         FileEvent ev_err = FileEvent(POLLERR);
 
-        RingBuffer<recv_packet, 64> recv_packets;
+        RingBuffer<recv_packet, GK_NET_SOCKET_RECVBUF_QUEUE_LENGTH> recv_packets;
         
         int sockfd;
 

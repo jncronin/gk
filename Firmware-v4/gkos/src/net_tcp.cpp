@@ -32,8 +32,6 @@ static void net_tcp_send_empty_msg(const IP4Addr &dest, uint16_t port,
     unsigned int flags,
     uint16_t wnd_size);
 
-static uint16_t get_wnd_size();
-
 int net_handle_tcp_packet(const IP4Packet &pkt)
 {
 #if GK_DEBUG_TCP
@@ -233,7 +231,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
 
                 net_tcp_decorate_packet(pbuf, src, src_port,
                     dest, dest_port, my_seq_start, peer_seq_start + n_data_received,
-                    FLAG_ACK | FLAG_SYN, tcp_opts, sizeof(tcp_opts), get_wnd_size(), true);
+                    FLAG_ACK | FLAG_SYN, tcp_opts, sizeof(tcp_opts), _FreeRecvBufSpace(), true);
                 
                 n_data_sent = 1;
 
@@ -317,7 +315,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                         rp.from = peer_addr;
                         rp.from_port = peer_port;
 
-                        if(recv_packets.Write(rp))
+                        if(buf->GetSize() <= _FreeRecvBufSpace() && recv_packets.Write(rp))
                         {
                             n_data_received += buf->GetSize();
                             //klog("net: tcp received packet of size %zu\n", buf->GetSize());
@@ -346,7 +344,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                     klog("net: tcp packet acknowledge %u\n", n_data_received);
                     net_tcp_send_empty_msg(src, src_port, my_seq_start + n_data_sent,
                         peer_seq_start + n_data_received, dest, dest_port, FLAG_ACK,
-                        get_wnd_size());
+                        _FreeRecvBufSpace());
                 }
             }
             // ACK packets
@@ -821,14 +819,10 @@ bool TCPSocket::SendToInt(const net_msg &m)
     for(auto &pkt : msg.sd.d)
     {
         auto seq_id = my_seq_start + n_data_sent;
-        auto cur_wnd_size = net_pbuf_nfree(NET_PBUF_POOL_SENDDATA);
-        cur_wnd_size = (cur_wnd_size < 4) ? 0UL : (cur_wnd_size - 4UL);    // leave us some space
-        cur_wnd_size *= NET_MAX_PACKET_SIZE;
-        cur_wnd_size = std::min(cur_wnd_size, 64000UL);
         auto pkt_size = pkt->GetSize();
         auto sret = net_tcp_decorate_packet(pkt, peer_addr, peer_port,
             bound_addr, port, seq_id, peer_seq_start + n_data_received, FLAG_ACK,
-            nullptr, 0,  cur_wnd_size, false, nullptr);
+            nullptr, 0,  _FreeRecvBufSpace(), false, nullptr);
         if(sret)
         {
             // store reference to buffer in timeout list
@@ -974,15 +968,6 @@ static uint64_t calc_timeout(uint64_t start, int ntout)
     return start + (200ULL << ntout);
 }
 
-static uint16_t get_wnd_size()
-{
-    auto cur_wnd_size = net_pbuf_nfree(NET_PBUF_POOL_SENDDATA);
-    cur_wnd_size = std::max(0UL, cur_wnd_size - 4);    // leave us some space
-    cur_wnd_size *= PBUF_SIZE - NET_SIZE_TCP;
-    cur_wnd_size = std::min(cur_wnd_size, 64000UL);
-    return cur_wnd_size;
-}
-
 void net_tcp_handle_timeouts()
 {
     CriticalGuard cg(s_tcp);
@@ -1014,7 +999,7 @@ void net_tcp_handle_timeouts()
                         sp.sck->peer_addr, sp.sck->peer_port,
                         sp.sck->bound_addr, sp.sck->port,
                         sp.seq_id, sp.sck->peer_seq_start + sp.sck->n_data_received,
-                        FLAG_ACK, nullptr, 0, get_wnd_size(), false);
+                        FLAG_ACK, nullptr, 0, sck->_FreeRecvBufSpace(), false);
                     sp.ntimeouts++;
                 }
                 else

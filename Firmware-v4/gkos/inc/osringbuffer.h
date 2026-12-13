@@ -30,7 +30,12 @@ template<typename T, unsigned int nitems> class RingBuffer<T, nitems, true>
             return p;
         }
 
-    public:        
+    public:
+        constexpr size_t maxsize() const
+        {
+            return nitems;
+        }
+
         inline bool empty()
         {
             return _wptr == _rptr;
