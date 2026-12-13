@@ -379,8 +379,8 @@ struct net_msg
 #define NET_NOTFOUND    -9
 
 /* Keep these a multiple of cache line size */
-#define PBUF_SIZE       2048U
-#define SPBUF_SIZE      128U
+#define PBUF_SIZE       1664U
+#define SPBUF_SIZE      320U
 
 #define NET_MAX_PACKET_SIZE             1460U
 
@@ -416,7 +416,7 @@ int net_inject_ethernet_packet(pbuf_t buf, NetInterface *iface);
 
 pbuf_t net_allocate_pbuf(size_t len, unsigned int pool,
     size_t offset = NET_SIZE_ETHERNET_HEADER + NET_SIZE_WIFI_HEADER +
-    NET_SIZE_IP_HEADER + NET_SIZE_TCP_HEADER);
+    NET_SIZE_IP_HEADER + NET_SIZE_TCP_HEADER + 12 /* tcpopts */);
 void net_deallocate_pbuf(pbuf_t buf);
 size_t net_pbuf_nfree(unsigned int pool);
 
