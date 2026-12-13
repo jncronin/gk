@@ -569,7 +569,9 @@ size_t Socket::_FreeRecvBufSpace()
 
     size_t sck_lim = sendbufsize - sck_size;
 
+#if DEBUG_NET
     klog("net: socket: freerecvbufspace: pbuf_lim: %zu, sck_lim: %zu\n", pbuf_lim, sck_lim);
+#endif
 
     return std::min(pbuf_lim, sck_lim);
 }

@@ -202,10 +202,12 @@ int TCPSocket::HandlePacket(pbuf_t buf,
 
     CriticalGuard cg(sl);
 
+#if DEBUG_NET
     {
         klog("net: tcpsocket: packet: state %d, flags %x, len %u\n", 
             (int)state, flags, buf->GetSize());
     }
+#endif
 
     switch(state)
     {
@@ -341,7 +343,9 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                     }
 
                     // send ack
+#if DEBUG_NET
                     klog("net: tcp packet acknowledge %u\n", n_data_received);
+#endif
                     net_tcp_send_empty_msg(src, src_port, my_seq_start + n_data_sent,
                         peer_seq_start + n_data_received, dest, dest_port, FLAG_ACK,
                         _FreeRecvBufSpace());

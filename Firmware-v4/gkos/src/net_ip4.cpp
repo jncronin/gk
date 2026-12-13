@@ -578,7 +578,9 @@ void IP4Socket::HandleWaitingReads()
         if(has_data)
         {
             // can return something to the waiting thread, maybe even 0 if that was requested
+#if DEBUG_NET
             klog("net: transfer read packet of size %zu to process\n", nread);
+#endif
 
             rwt.sd->dlen = nread;
             rwt.t->ss_p.uval1 = nread;
