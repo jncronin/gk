@@ -32,7 +32,7 @@ static int net_handle_icmp_echo_request(const IP4Packet &pkt, const IP4Route *ro
             // 1s complement checksum
             *reinterpret_cast<uint16_t *>(&psend[2]) = net_ip_calc_checksum(psend, pkt.contents->GetSize());
 
-            return net_ip_decorate_packet(pbuf, pkt.src, pkt.dest, IPPROTO_ICMP, true, route);
+            return net_ip_decorate_packet(pbuf, pkt.src, pkt.dest, IPPROTO_ICMP, route);
         }
     }
 }

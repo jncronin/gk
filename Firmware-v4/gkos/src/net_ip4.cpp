@@ -285,7 +285,6 @@ IP4Addr net_ip_get_address(const NetInterface *iface)
 bool net_ip_decorate_packet(pbuf_t buf,
     const IP4Addr &dest, const IP4Addr &src,
     uint8_t protocol,
-    bool release_buffer,
     const IP4Route *route)
 {
     IP4Route calcroute;
@@ -324,14 +323,13 @@ bool net_ip_decorate_packet(pbuf_t buf,
 
     *reinterpret_cast<uint16_t *>(&hdr[10]) = net_ip_calc_checksum(hdr, 20);
 
-    net_ip_get_hardware_address_and_send(buf, dest, release_buffer, _route);
+    net_ip_get_hardware_address_and_send(buf, dest, _route);
 
     return true;
 }
 
 int net_ip_get_hardware_address_and_send(pbuf_t buf,
     const IP4Addr &dest,
-    bool release_buffer,
     const IP4Route *route)
 {
     // do we need to use a gateway?
@@ -352,7 +350,7 @@ int net_ip_get_hardware_address_and_send(pbuf_t buf,
             actdest.ToString().c_str(), hwaddr.ToString().c_str());
 #endif
 
-        route->addr.iface->SendEthernetPacket(buf, hwaddr, IPPROTO_IP, release_buffer);
+        route->addr.iface->SendEthernetPacket(buf, hwaddr, IPPROTO_IP);
         return NET_OK;
     }
     else
@@ -364,7 +362,6 @@ int net_ip_get_hardware_address_and_send(pbuf_t buf,
             .buf = buf,
             .iface = route->addr.iface,
             .addr = actdest,
-            .release_buffer = release_buffer
         };
 
 #if DEBUG_NET

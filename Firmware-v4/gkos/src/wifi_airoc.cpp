@@ -207,8 +207,7 @@ int WifiAirocNetInterface::HardwareEvent(const netiface_msg &msg)
     return 0;
 }
 
-int WifiAirocNetInterface::SendEthernetPacket(pbuf_t buf, const HwAddr &dest, uint16_t ethertype,
-            bool release_buffer)
+int WifiAirocNetInterface::SendEthernetPacket(pbuf_t buf, const HwAddr &dest, uint16_t ethertype)
 {
     net_ethernet_decorate_packet(buf, hwaddr, dest, ethertype, true);
 

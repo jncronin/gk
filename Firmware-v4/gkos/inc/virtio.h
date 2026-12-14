@@ -257,8 +257,7 @@ class VirtioNetDevice : public VirtioDevice, public NetInterface
         int Status();
         int Activate();
 
-        int SendEthernetPacket(pbuf_t, const HwAddr &dest, uint16_t ethertype,
-            bool release_buffer);
+        int SendEthernetPacket(pbuf_t, const HwAddr &dest, uint16_t ethertype);
         std::string DeviceName() const;
 
         int RecvThread();

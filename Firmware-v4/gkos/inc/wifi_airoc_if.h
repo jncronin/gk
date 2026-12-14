@@ -31,8 +31,7 @@ class WifiAirocNetInterface : public WifiNetInterface
     public:
         WifiAirocNetInterface();
 
-        virtual int SendEthernetPacket(pbuf_t buf, const HwAddr &dest, uint16_t ethertype,
-            bool release_buffer);
+        virtual int SendEthernetPacket(pbuf_t buf, const HwAddr &dest, uint16_t ethertype);
 
         virtual int GetHeaderSize() const;
         virtual int GetFooterSize() const;

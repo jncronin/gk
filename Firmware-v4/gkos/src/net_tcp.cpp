@@ -128,7 +128,7 @@ static void net_tcp_send_empty_msg(const IP4Addr &dest, uint16_t port,
         return;
 
     net_tcp_decorate_packet(pbuf, dest, port, src, src_port,
-        seq_id, ack_id, flags, nullptr, 0, wnd_size, true, &route);    
+        seq_id, ack_id, flags, nullptr, 0, wnd_size, &route);    
 }
 
 int TCPSocket::handle_rst()
@@ -229,7 +229,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
 
                 net_tcp_decorate_packet(pbuf, src, src_port,
                     dest, dest_port, my_seq_start, peer_seq_start + n_data_received,
-                    FLAG_ACK | FLAG_SYN, tcp_opts, sizeof(tcp_opts), _FreeRecvBufSpace(), true);
+                    FLAG_ACK | FLAG_SYN, tcp_opts, sizeof(tcp_opts), _FreeRecvBufSpace());
                 
                 n_data_sent = 1;
 
@@ -319,7 +319,6 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                             //klog("net: tcp received packet of size %zu\n", buf->GetSize());
 
                             HandleWaitingReads();
-                            ret = NET_KEEPPACKET;
 
                             if(!recv_packets.empty())
                             {
@@ -822,7 +821,7 @@ bool TCPSocket::SendToInt(const net_msg &m)
         auto pkt_size = pkt->GetSize();
         auto sret = net_tcp_decorate_packet(pkt, peer_addr, peer_port,
             bound_addr, port, seq_id, peer_seq_start + n_data_received, FLAG_ACK,
-            nullptr, 0,  _FreeRecvBufSpace(), false, nullptr);
+            nullptr, 0,  _FreeRecvBufSpace(), nullptr);
         if(sret)
         {
             // store reference to buffer in timeout list
@@ -873,7 +872,6 @@ bool net_tcp_decorate_packet(pbuf_t buf,
     unsigned int flags,
     const char *opts, size_t optlen,
     uint16_t wnd_size,
-    bool release_buffer,
     const IP4Route *route)
 {
     auto actoptlen = ((optlen + 3) / 4) * 4;
@@ -933,7 +931,7 @@ bool net_tcp_decorate_packet(pbuf_t buf,
     *(reinterpret_cast<uint16_t *>(&hdr[16])) = csum;
 
     return net_ip_decorate_packet(buf,
-        dest, _src, IPPROTO_TCP, release_buffer, _route);
+        dest, _src, IPPROTO_TCP, _route);
 }
 
 void TCPSocket::handle_ack(size_t start, size_t end)
@@ -994,7 +992,7 @@ void net_tcp_handle_timeouts()
                         sp.sck->peer_addr, sp.sck->peer_port,
                         sp.sck->bound_addr, sp.sck->port,
                         sp.seq_id, sp.sck->peer_seq_start + sp.sck->n_data_received,
-                        FLAG_ACK, nullptr, 0, sck->_FreeRecvBufSpace(), false);
+                        FLAG_ACK, nullptr, 0, sck->_FreeRecvBufSpace());
                     sp.ntimeouts++;
                 }
                 else

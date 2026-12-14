@@ -135,8 +135,7 @@ std::string VirtioNetDevice::DeviceName() const
     return "virtio";
 }
 
-int VirtioNetDevice::SendEthernetPacket(pbuf_t buf, const HwAddr &dest, uint16_t ethertype,
-            bool release_buffer)
+int VirtioNetDevice::SendEthernetPacket(pbuf_t buf, const HwAddr &dest, uint16_t ethertype)
 {
     // Build ethernet frame, no footer needed
     net_ethernet_decorate_packet(buf, hwaddr, dest, ethertype, false);

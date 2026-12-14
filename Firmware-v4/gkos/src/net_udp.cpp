@@ -123,7 +123,7 @@ int UDPSocket::HandlePacket(pbuf_t buf, uint32_t src_addr, uint16_t src_port)
     if(buf->GetSize() <= _FreeRecvBufSpace() && recv_packets.Write(rp))
     {
         HandleWaitingReads();
-        return NET_KEEPPACKET;
+        return NET_OK;
     }
     else
     {
@@ -302,7 +302,7 @@ bool UDPSocket::SendToInt(const net_msg &m)
                 auto ipaddr = (sockaddr_in *)&msg.sd.other;
                 sret = net_udp_decorate_packet(msg.sd.d[0],
                     ipaddr->sin_addr.s_addr, ipaddr->sin_port,
-                    bound_addr, port, true, route_ptr);
+                    bound_addr, port, route_ptr);
             }
             break;
 
@@ -342,7 +342,6 @@ void net_udp_handle_sendto(const net_msg &m)
 bool net_udp_decorate_packet(pbuf_t buf, 
     const IP4Addr &dest, uint16_t dest_port,
     const IP4Addr &src, uint16_t src_port,
-    bool release_buffer,
     const IP4Route *route)
 {
     buf->AdjustStart(-8);
@@ -352,7 +351,7 @@ bool net_udp_decorate_packet(pbuf_t buf,
     *reinterpret_cast<uint16_t *>(&hdr[4]) = htons(buf->GetSize());
     *reinterpret_cast<uint16_t *>(&hdr[6]) = 0;     // checksum optional for udp in ip4
 
-    return net_ip_decorate_packet(buf, dest, src, IPPROTO_UDP, release_buffer, route);
+    return net_ip_decorate_packet(buf, dest, src, IPPROTO_UDP, route);
 }
 
 bool can_rebind(const UDPSocket &cur_bound, const UDPSocket &new_bind)

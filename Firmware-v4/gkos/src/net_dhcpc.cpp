@@ -117,7 +117,7 @@ static int send_discover(dhcpc_request &dr)
     pbuf->SetSize(datalen);
 
     return net_udp_decorate_packet(pbuf, 0xffffffffUL, htons(67),
-        0x00000000U, dr.sck->port, true, &route);
+        0x00000000U, dr.sck->port, &route);
 }
 
 static int send_request(dhcpc_request &dr, const IP4Addr &yiaddr,
@@ -167,7 +167,7 @@ static int send_request(dhcpc_request &dr, const IP4Addr &yiaddr,
     pbuf->SetSize(datalen);
 
     return net_udp_decorate_packet(pbuf, 0xffffffffUL, htons(67),
-        0x00000000U, dr.sck->port, true, &route);
+        0x00000000U, dr.sck->port, &route);
 }
 
 int net_dhcpc_begin_for_iface(NetInterface *iface)

@@ -197,8 +197,7 @@ class NetInterface
         virtual const HwAddr &GetHwAddr() const;
         virtual bool GetDeviceActive() const;
         virtual bool GetLinkActive() const;
-        virtual int SendEthernetPacket(pbuf_t buf, const HwAddr &dest, uint16_t ethertype,
-            bool release_buffer) = 0;
+        virtual int SendEthernetPacket(pbuf_t buf, const HwAddr &dest, uint16_t ethertype) = 0;
         virtual std::string DeviceName() const;
         virtual std::string DeviceType() const;
         virtual std::string Name() const;
@@ -294,8 +293,7 @@ class TUSBNetInterface : public NetInterface
     public:
         const HwAddr &GetHwAddr() const;
         bool GetLinkActive() const;
-        int SendEthernetPacket(char *buf, size_t n, const HwAddr &dest, uint16_t ethertype,
-            bool release_buffer);
+        int SendEthernetPacket(char *buf, size_t n, const HwAddr &dest, uint16_t ethertype);
 
         int GetHeaderSize() const;
         int GetFooterSize() const;
@@ -355,14 +353,12 @@ struct net_msg
         NetInterface *iface;
         uint16_t ethertype;
         HwAddr dest;
-        bool release_packet;
     };
     struct arp_request_t
     {
         pbuf_t buf;
         NetInterface *iface;
         IP4Addr addr;
-        bool release_buffer;
     };
     struct recvdata_t
     {
@@ -396,7 +392,6 @@ struct net_msg
 #define NET_MSGSIZE     -5
 #define NET_DEFER       -6
 #define NET_NOROUTE     -7
-#define NET_KEEPPACKET  -8
 #define NET_NOTFOUND    -9
 
 /* Keep these a multiple of cache line size */
@@ -799,16 +794,13 @@ int net_ip_delete_routes_for_iface(const NetInterface *iface);
 bool net_udp_decorate_packet(pbuf_t buf,
     const IP4Addr &dest, uint16_t dest_port,
     const IP4Addr &src, uint16_t src_port,
-    bool release_buffer,
     const IP4Route *route = nullptr);
 bool net_ip_decorate_packet(pbuf_t buf,
     const IP4Addr &dest, const IP4Addr &src,
     uint8_t protocol,
-    bool release_buffer,
     const IP4Route *route = nullptr);
 int net_ip_get_hardware_address_and_send(pbuf_t buf,
     const IP4Addr &dest,
-    bool release_buffer,
     const IP4Route *route = nullptr);
 int net_ip_get_hardware_address(const IP4Addr &dest, HwAddr *ret);
 uint32_t net_ethernet_calc_crc(const char *data, size_t n);
@@ -827,7 +819,6 @@ bool net_tcp_decorate_packet(pbuf_t,
     unsigned int flags,
     const char *opts, size_t optlen,
     uint16_t wndsize,
-    bool release_buffer,
     const IP4Route *route = nullptr);
 void net_tcp_handle_sendto(const net_msg &m);
 

@@ -91,7 +91,7 @@ int net_handle_arp_packet(const EthernetPacket &pkt)
             {
                 klog("net: arp: got hwaddr for %s (%s) - sending cached packet of length %d\n",
                     IP4Addr(areq.ip).ToString().c_str(), hw_sender.ToString().c_str(), areq.buf->GetSize());
-                areq.iface->SendEthernetPacket(areq.buf, hw_sender, IPPROTO_IP, areq.release_buffer);
+                areq.iface->SendEthernetPacket(areq.buf, hw_sender, IPPROTO_IP);
             }
         }
         else if(oper == 1 && ip_target == net_ip_get_address(pkt.iface))
@@ -116,7 +116,7 @@ int net_handle_arp_packet(const EthernetPacket &pkt)
 
             // cannot be within criticalguard as may switch
             cg.~CriticalGuard();        // release the guard here because sending may take some time
-            pkt.iface->SendEthernetPacket(pbuf, hw_sender, 0x0806, true);
+            pkt.iface->SendEthernetPacket(pbuf, hw_sender, 0x0806);
         }
     }
     
@@ -151,7 +151,7 @@ void net_arp_handle_request_and_send(const net_msg &m)
     {
         cg.~CriticalGuard();        // release the guard here because sending may take some time
         arpr.iface->SendEthernetPacket(arpr.buf,
-            ret, IPPROTO_IP, arpr.release_buffer);
+            ret, IPPROTO_IP);
         return;
     }
 
@@ -179,12 +179,11 @@ void net_arp_handle_request_and_send(const net_msg &m)
     arpd.ip = arpr.addr;
     arpd.iface = arpr.iface;
     arpd.send_time = clock_cur_ms();
-    arpd.release_buffer = arpr.release_buffer;
     arp_requests.push_back(arpd);
 
     // reenable interrupts to allow Winc driver to run
     cg.unlock();
-    arpr.iface->SendEthernetPacket(pbuf, HwAddr::multicast, 0x0806, true);
+    arpr.iface->SendEthernetPacket(pbuf, HwAddr::multicast, 0x0806);
 }
 
 int net_ip_get_hardware_address(const IP4Addr &addr, HwAddr *ret)
