@@ -325,10 +325,7 @@ int VirtioNetDevice::RecvThread()
 
 int VirtioNetDevice::QueueRecvBuffer()
 {
-    // allocate so that Ptr(0) is cache line aligned - this is so we can invalidate the
-    //  data received from the device without affecting the pbuf header
-    auto pbuf = net_allocate_pbuf(1526, NET_PBUF_POOL_READDATA,
-        CACHE_LINE_SIZE - sizeof(PBuf));
+    auto pbuf = net_allocate_pbuf(1526, NET_PBUF_POOL_READDATA, 0);
     if(!pbuf)
     {
         return -1;
