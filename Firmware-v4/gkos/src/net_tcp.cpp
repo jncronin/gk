@@ -218,6 +218,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                 // we can establish a connection
                 peer_seq_start = seq_id;
                 my_seq_start = rand();
+                last_ack = my_seq_start;
 
                 auto pbuf = net_allocate_pbuf(0, NET_PBUF_POOL_SENDDATA);
                 if(!pbuf)
@@ -334,7 +335,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
 
                                 if(recv_packets.Write(rp))
                                 {
-                                    klog("net: tcp: reconstituting packet with seqid %u\n", n_data_received);
+                                    //klog("net: tcp: reconstituting packet with seqid %u\n", n_data_received);
                                     n_data_received += iter->second.buf->GetSize();
                                     out_of_order_packets.erase(iter);
                                 }
@@ -366,7 +367,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                             ooo.buf = buf;
                             ooo.ms = clock_cur_ms();
                             out_of_order_packets[seq_id] = ooo;
-                            klog("net: saving ooo packet with seq_id %u\n", seq_id - peer_seq_start);
+                            //klog("net: saving ooo packet with seq_id %u\n", seq_id - peer_seq_start);
                         }
                         else
                         {
@@ -387,7 +388,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
             // ACK packets
             if(flags & FLAG_ACK)
             {
-                auto ack_from = peer_seq_start;
+                auto ack_from = last_ack;
                 auto ack_to = ack_id - 1;
                 if(ack_to > ack_from)
                 {
@@ -398,6 +399,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                     handle_ack(ack_from, 0xffffffffU);
                     handle_ack(0U, ack_to);
                 }
+                last_ack = ack_to;
             }
             if(flags & FLAG_RST)
             {
@@ -857,15 +859,21 @@ bool TCPSocket::SendToInt(const net_msg &m)
     {
         auto seq_id = my_seq_start + n_data_sent;
         auto pkt_size = pkt->GetSize();
+        /* because the send functions adjust offset/len in the PBuf, and we may need to
+            resend this packet later, store a copy of the pbuf headers as they stand i.e.
+            prior to editing by the send function */
+        auto pkt_copy = std::make_shared<PBuf>(*pkt);
         auto sret = net_tcp_decorate_packet(pkt, peer_addr, peer_port,
             bound_addr, port, seq_id, peer_seq_start + n_data_received, FLAG_ACK,
             nullptr, 0,  _FreeRecvBufSpace(), nullptr);
         if(sret)
         {
+            //klog("net: tcp: sent packet %u len %u\n", seq_id, pkt_size);
+
             // store reference to buffer in timeout list
             tcp_sent_packet sp;
             sp.ms = clock_cur_ms();
-            sp.buf = pkt;
+            sp.buf = pkt_copy;
             sp.sck = this;
             sp.seq_id = seq_id;
             sp.ntimeouts = 0;
@@ -1026,6 +1034,8 @@ void net_tcp_handle_timeouts()
                 if(sp.ntimeouts < 10)
                 {
                     // resend packet
+                    //klog("net: tcp: resent packet %u len %u\n", sp.seq_id, sp.buf->GetSize());
+
                     net_tcp_decorate_packet(sp.buf,
                         sp.sck->peer_addr, sp.sck->peer_port,
                         sp.sck->bound_addr, sp.sck->port,
@@ -1051,8 +1061,8 @@ void net_tcp_handle_timeouts()
             auto &ooo = iter2->second;
             if(now > (ooo.ms + 5000))
             {
-                klog("net: tcp: deleting stored ooo packet with seq_id %u due to timeout\n",
-                    iter2->first - sck->peer_seq_start);
+                //klog("net: tcp: deleting stored ooo packet with seq_id %u due to timeout\n",
+                //    iter2->first - sck->peer_seq_start);
                 iter2 = sck->out_of_order_packets.erase(iter2);
             }
             else

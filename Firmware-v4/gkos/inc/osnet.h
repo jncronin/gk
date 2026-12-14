@@ -75,16 +75,35 @@ class PBufAllocator
         size_t nfree();
 };
 
+/* Two levels of indirection here.  The inner PBufInternal ptr points to the actual data 
+    received from PBufAllocator and handles allocations/frees.
+    
+    The outer PBuf object handles offsets/lengths and allows 2 PBufs to track a single
+        PBufInternal with differing offsets etc.  This is used by the tcp resend
+        mechanism to update the tcp/ip/ethernet headers each time redelivery is attempted. */
 class PBuf
 {
     protected:
         Spinlock sl{};
-        size_t total_len = 0;
         size_t off = 0;
         size_t len = 0;
         size_t nrefs = 1;
-        void *ptr = nullptr;
-        PBufAllocator *pba;
+
+        class PBufInternal
+        {
+            private:
+                friend class PBuf;
+                void *ptr;
+                PBufAllocator *pba;
+                size_t total_len = 0;
+
+            public:
+                bool Valid() const;
+                PBufInternal(size_t n, unsigned int pool);
+                ~PBufInternal();
+        };
+
+        std::shared_ptr<PBufInternal> iptr;
 
     public:
         bool Valid() const;
@@ -102,7 +121,7 @@ class PBuf
         int SetSize(size_t new_size);
 
         PBuf(size_t n, unsigned int pool, size_t offset);
-        ~PBuf();
+        PBuf(const PBuf &) = default;
 };
 
 void net_dump_pbuf(const std::string &intro, const pbuf_t buf);
@@ -626,6 +645,7 @@ class TCPSocket : public IP4Socket
 
         uint32_t peer_seq_start = 0UL;
         uint32_t my_seq_start = 0UL;
+        uint32_t last_ack = 0UL;
 
         uint32_t n_data_received = 0UL;
         uint32_t n_data_sent = 0UL;

@@ -140,11 +140,19 @@ PBuf::PBuf(size_t n, unsigned int pool, size_t offset)
 {
     if(pool >= NET_PBUF_POOL_COUNT)
     {
-        ptr = nullptr;
+        iptr = nullptr;
         return;
     }
+    iptr = std::make_shared<PBufInternal>(n + offset + NET_SIZE_ETHERNET_FOOTER, pool);
+    if(iptr)
+    {
+        off = offset;
+        len = n;
+    }
+}
 
-    auto act_size = n + offset + NET_SIZE_ETHERNET_FOOTER;
+PBuf::PBufInternal::PBufInternal(size_t act_size, unsigned int pool)
+{
     if(act_size <= SPBUF_SIZE)
     {
         auto ret = sba[pool].alloc();
@@ -155,8 +163,6 @@ PBuf::PBuf(size_t n, unsigned int pool, size_t offset)
                 klog("ERROR: unaligned spbuf\n");
             }
             ptr = ret;
-            off = offset;
-            len = n;
             total_len = SPBUF_SIZE;
             pba = &sba[pool];
             //klog("net: pbuf: allocate size %u @ %p: %p\n", act_size, this, ptr);
@@ -173,8 +179,6 @@ PBuf::PBuf(size_t n, unsigned int pool, size_t offset)
                 klog("ERROR: unaligned pbuf\n");
             }
             ptr = ret;
-            off = offset;
-            len = n;
             total_len = PBUF_SIZE;
             pba = &ba[pool];
             //klog("net: pbuf: allocate size %u @ %p: %p\n", act_size, this, ptr);
@@ -183,11 +187,11 @@ PBuf::PBuf(size_t n, unsigned int pool, size_t offset)
     }
 
     // fail to allocate
-    //klog("net: pbuf: fail to allocate size %u\n", act_size);
+    klog("net: pbuf: fail to allocate size %u\n", act_size);
     ptr = nullptr;
 }
 
-PBuf::~PBuf()
+PBuf::PBufInternal::~PBufInternal()
 {
     if(ptr && pba)
     {
@@ -203,6 +207,11 @@ size_t net_pbuf_nfree(unsigned int pool)
 
 bool PBuf::Valid() const
 {
+    return iptr && iptr->Valid();
+}
+
+bool PBuf::PBufInternal::Valid() const
+{
     return ptr != nullptr;
 }
 
@@ -215,7 +224,9 @@ size_t PBuf::GetSize()
 void *PBuf::Ptr()
 {
     CriticalGuard cg(sl);
-    return (void *)((uint8_t *)ptr + off);
+    if(!iptr)
+        return nullptr;
+    return (void *)((uint8_t *)iptr->ptr + off);
 }
 
 char *PBuf::Ptr(size_t offset)
@@ -264,8 +275,10 @@ int PBuf::AdjustStart(ssize_t amount)
 int PBuf::SetSize(size_t new_size)
 {
     CriticalGuard cg(sl);
+    if(!iptr)
+        return -1;
 
-    if((off + new_size) > total_len)
+    if((off + new_size) > iptr->total_len)
     {
         // cannot allocate here.  TODO: reallocate and copy
         klog("net: pbuf: SetSize failed for new size %u\n", new_size);
