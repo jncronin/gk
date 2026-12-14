@@ -177,7 +177,7 @@ template <typename T> class BaseQueue
                 }
                 else
                 {
-                    *v = _b[_rptr];
+                    *v = std::move(_b[_rptr]);
                 }
                 _rptr = ptr_plus_one(_rptr);
                 return true;
@@ -218,7 +218,7 @@ template <typename T> class BaseQueue
                         }
                         else
                         {
-                            *v = _b[_rptr];
+                            *v = std::move(_b[_rptr]);
                         }
                         _rptr = ptr_plus_one(_rptr);
 #if GK_PROFILE_QUEUE
