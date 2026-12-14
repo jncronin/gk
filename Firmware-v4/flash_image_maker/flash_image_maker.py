@@ -60,3 +60,5 @@ with open(args.output_file, "wb") as f:
 # sudo ip link set dev tap0 up
 
 # run with: ./build/qemu-system-aarch64 -machine gk -kernel ~/jncro/source/repos/gk/Firmware-v4/fsbl-a/build/gkv4_fsbl_a.elf -m 1G -pflash ~/jncro/source/repos/gk/Firmware-v4/flash_image_maker/test.img -drive id=sd0,file=$HOME/sd.qcow2,format=qcow2,if=none -device virtio-blk-device,drive=sd0 -netdev tap,id=net0,ifname=tap0,script=no,downscript=no -device virtio-net-device,netdev=net0 -monitor stdio -s
+
+# for net packet dump: -object filter-dump,id=net0,netdev=net0,file=dump.pcap
