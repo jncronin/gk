@@ -303,7 +303,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                     seq_id + buf->GetSize() - peer_seq_start,
                     n_data_received); */
                 auto seq_discrepancy = static_cast<int32_t>((peer_seq_start + n_data_received) - seq_id);
-                if(seq_discrepancy >= 0)
+                //if(seq_discrepancy >= 0)
                 {
                     if(seq_discrepancy == 0)
                     {
@@ -317,6 +317,32 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                         {
                             n_data_received += buf->GetSize();
                             //klog("net: tcp received packet of size %zu\n", buf->GetSize());
+
+                            // Now add any out of order packets we might have
+                            while(true)
+                            {
+                                //klog("net: tcp: check for ooo packet seq_id %u\n", n_data_received);
+                                auto iter = out_of_order_packets.find(peer_seq_start + n_data_received);
+                                if(iter == out_of_order_packets.end())
+                                    break;
+                                
+                                recv_packet rp_ooo;
+                                rp_ooo.buf = iter->second.buf;
+                                rp_ooo.rptr = 0;
+                                rp_ooo.from = peer_addr;
+                                rp_ooo.from_port = peer_port;
+
+                                if(recv_packets.Write(rp))
+                                {
+                                    klog("net: tcp: reconstituting packet with seqid %u\n", n_data_received);
+                                    n_data_received += iter->second.buf->GetSize();
+                                    out_of_order_packets.erase(iter);
+                                }
+                                else
+                                {
+                                    break;
+                                }
+                            }
 
                             HandleWaitingReads();
 
@@ -333,8 +359,20 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                     }
                     else
                     {
-                        klog("net: dropped out of order packet of size %zu\n",
-                            buf->GetSize());
+                        // see if we can store the data for reconstituting later
+                        if((seq_discrepancy + buf->GetSize()) <= _FreeRecvBufSpace())
+                        {
+                            tcp_ooo_packet ooo;
+                            ooo.buf = buf;
+                            ooo.ms = clock_cur_ms();
+                            out_of_order_packets[seq_id] = ooo;
+                            klog("net: saving ooo packet with seq_id %u\n", seq_id - peer_seq_start);
+                        }
+                        else
+                        {
+                            klog("net: dropped out of order packet of size %zu\n",
+                                buf->GetSize());
+                        }
                     }
 
                     // send ack
@@ -1005,6 +1043,22 @@ void net_tcp_handle_timeouts()
             }
 
             iter++;
+        }
+
+        auto iter2 = sck->out_of_order_packets.begin();
+        while(iter2 != sck->out_of_order_packets.end())
+        {
+            auto &ooo = iter2->second;
+            if(now > (ooo.ms + 5000))
+            {
+                klog("net: tcp: deleting stored ooo packet with seq_id %u due to timeout\n",
+                    iter2->first - sck->peer_seq_start);
+                iter2 = sck->out_of_order_packets.erase(iter2);
+            }
+            else
+            {
+                iter2++;
+            }
         }
     }
 }

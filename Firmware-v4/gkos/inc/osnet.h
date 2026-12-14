@@ -592,7 +592,13 @@ class TCPSocket : public IP4Socket
         int handle_closed(bool orderly);
         void handle_ack(size_t start, size_t end);
 
-        std::map<size_t, tcp_sent_packet> sent_packets;
+        std::map<uint32_t, tcp_sent_packet> sent_packets;
+        struct tcp_ooo_packet
+        {
+            pbuf_t buf;
+            uint64_t ms;
+        };
+        std::map<uint32_t, tcp_ooo_packet> out_of_order_packets;
 
         friend void net_tcp_handle_timeouts();
         TCPSocket() : IP4Socket(false) {}
