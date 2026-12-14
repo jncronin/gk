@@ -17,6 +17,7 @@
 #include "osnet_onconnect.h"
 #include "osfile.h"
 #include "thread.h"
+#include "bitmap.h"
 
 //#include <driver/include/m2m_types.h>
 
@@ -54,6 +55,26 @@ inline uint32_t htonl(uint32_t v)
 
 int net_deferred_return(int retval, int *_errno);
 
+class PBuf;
+using pbuf_t = std::shared_ptr<PBuf>;
+
+class PBufAllocator
+{
+    protected:
+        Spinlock sl;
+        Bitmap<0> bmp;
+        PMemBlock pmb;
+        VMemBlock vmb;
+        size_t nalloc = 0;
+        size_t bsize, nbufs;
+
+    public:
+        int init(size_t bufsize, size_t bufcount);
+        void *alloc();
+        bool free(void *);
+        size_t nfree();
+};
+
 class PBuf
 {
     protected:
@@ -62,8 +83,11 @@ class PBuf
         size_t off = 0;
         size_t len = 0;
         size_t nrefs = 1;
+        void *ptr = nullptr;
+        PBufAllocator *pba;
 
     public:
+        bool Valid() const;
         size_t GetSize();
         void *Ptr();
         char *Ptr(size_t offset);
@@ -76,13 +100,10 @@ class PBuf
             If amount is negative, increase the headers i.e. move offset backwards */
         int AdjustStart(ssize_t amount);
         int SetSize(size_t new_size);
-        int AddReference();
 
-        friend PBuf *net_allocate_pbuf(size_t n, unsigned int pool, size_t offset);
-        friend void net_deallocate_pbuf(PBuf *);
+        PBuf(size_t n, unsigned int pool, size_t offset);
+        ~PBuf();
 };
-
-using pbuf_t = PBuf *;
 
 void net_dump_pbuf(const std::string &intro, const pbuf_t buf);
 class HwAddr
@@ -417,7 +438,6 @@ int net_inject_ethernet_packet(pbuf_t buf, NetInterface *iface);
 pbuf_t net_allocate_pbuf(size_t len, unsigned int pool,
     size_t offset = NET_SIZE_ETHERNET_HEADER + NET_SIZE_WIFI_HEADER +
     NET_SIZE_IP_HEADER + NET_SIZE_TCP_HEADER + 12 /* tcpopts */);
-void net_deallocate_pbuf(pbuf_t buf);
 size_t net_pbuf_nfree(unsigned int pool);
 
 int net_ethernet_decorate_packet(pbuf_t buf, const HwAddr &src, const HwAddr &dest,

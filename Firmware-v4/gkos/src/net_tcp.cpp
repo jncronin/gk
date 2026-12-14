@@ -135,10 +135,6 @@ int TCPSocket::handle_rst()
 {
     // rst means the peer wont send us data or receive data, therefore we can
     // delete all outgoing packets if necessary
-    for(auto &sp : sent_packets)
-    {
-        net_deallocate_pbuf(sp.second.buf);
-    }
     sent_packets.clear();
     return handle_closed(false);
 }
@@ -855,7 +851,6 @@ bool TCPSocket::SendToInt(const net_msg &m)
                 msg.t->ss_p.ival2 = EFAULT;
                 msg.t->ss.Signal();
             }
-            net_deallocate_pbuf(pkt);
             return false;
         }
     }
@@ -953,10 +948,6 @@ void TCPSocket::handle_ack(size_t start, size_t end)
     {
         if(iter->first <= end)
         {
-            if(iter->second.buf != nullptr)
-            {
-                net_deallocate_pbuf(iter->second.buf);
-            }
             iter = sent_packets.erase(iter);
         }
         else
@@ -1009,7 +1000,6 @@ void net_tcp_handle_timeouts()
                 else
                 {
                     // fail and close socket
-                    net_deallocate_pbuf(sp.buf);
                     sck->handle_closed(false);
                     iter = sck->sent_packets.erase(iter);
                     continue;

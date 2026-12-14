@@ -558,13 +558,6 @@ void IP4Socket::HandleWaitingReads()
             {
                 recv_packets.Pop();
             }
-            else
-            {
-                /* If not, we have still added it to the out buffer.  
-                    A resultant Unpacketize()/Free() combo will free the pbufs if we don't
-                    reference them again here */
-                rp->buf->AddReference();
-            }
 
             if(nread >= rwt.sd->dlen)
             {

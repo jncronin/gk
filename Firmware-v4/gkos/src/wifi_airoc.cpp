@@ -17,6 +17,8 @@
 
 
 extern "C" void bt_post_reset_cback(void);
+whd_buffer_t pbuf_to_whd(pbuf_t pbuf);
+pbuf_t whd_to_pbuf(whd_buffer_t buf, bool untrack);
 
 #define GPIOC_VMEM (GPIO_TypeDef *)PMEM_TO_VMEM(GPIOC_BASE)
 static const constexpr pin WIFI_REG_ON { GPIOC_VMEM, 7 };
@@ -210,14 +212,11 @@ int WifiAirocNetInterface::SendEthernetPacket(pbuf_t buf, const HwAddr &dest, ui
 {
     net_ethernet_decorate_packet(buf, hwaddr, dest, ethertype, true);
 
-    if(!release_buffer)
-        buf->AddReference();
-
 #if DEBUG_WIFI
     net_dump_pbuf("airoc: send_packet\n", buf);
 #endif
 
-    whd_network_send_ethernet_data(whd_iface, (whd_buffer_t)buf);
+    whd_network_send_ethernet_data(whd_iface, pbuf_to_whd(buf));
     return 0;
 }
 
@@ -230,7 +229,7 @@ void cy_network_process_ethernet_data(whd_interface_t interface, whd_buffer_t bu
     net_dump_pbuf("airoc: receive packet:\n", (pbuf_t)buffer);
 #endif
 
-    net_inject_ethernet_packet((pbuf_t)buffer, iface);
+    net_inject_ethernet_packet(whd_to_pbuf(buffer, true), iface);
 
     //klog("cy_network_process_ethernet_data\n");
 }

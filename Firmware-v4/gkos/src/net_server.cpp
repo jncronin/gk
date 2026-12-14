@@ -120,9 +120,7 @@ bool init_net()
 static void handle_inject_packet(const net_msg &m)
 {
     auto &pr = std::get<net_msg::packet_t>(m.d);
-    auto ret = net_handle_ethernet_packet(pr.buf, pr.iface);
-    if(pr.release_packet && ret != NET_KEEPPACKET)
-        net_deallocate_pbuf(pr.buf);
+    net_handle_ethernet_packet(pr.buf, pr.iface);
 }
 
 static void handle_send_packet(const net_msg &m)

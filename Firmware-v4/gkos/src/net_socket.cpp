@@ -537,10 +537,6 @@ ssize_t SocketData::Unpacketize(void *buf, size_t n) const
 
 int SocketData::Free()
 {
-    for(auto &pkt : d)
-    {
-        net_deallocate_pbuf(pkt);
-    }
     d.clear();
     return 0;
 }

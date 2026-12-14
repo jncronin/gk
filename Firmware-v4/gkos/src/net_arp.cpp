@@ -210,7 +210,6 @@ void net_arp_handle_timeouts()
         if(clock_cur_ms() > iter->send_time + 4000)
         {
             // delete request + send_data pbuf
-            net_deallocate_pbuf(iter->buf);
             iter = arp_requests.erase(iter);
             // TODO: report to socket that ARP request failed - likely just close connection
         }

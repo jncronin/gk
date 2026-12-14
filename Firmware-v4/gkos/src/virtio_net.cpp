@@ -167,20 +167,15 @@ int VirtioNetDevice::SendEthernetPacket(pbuf_t buf, const HwAddr &dest, uint16_t
     if(tq.alloc_descs(1, &desc) != 1)
     {
         klog("virtio: net: alloc_desc failed\n");
-        if(release_buffer)
-            net_deallocate_pbuf(buf);
         return -1;
     }
 
     tq.set_desc(desc, vmem_vaddr_to_paddr_quick((uintptr_t)buf->Ptr()),
         buf->GetSize(), 0);
 
-    if(release_buffer)
-    {
-        // need to store a reference to this pbuf so we can release it
-        // once the send is complete
-        send_map[desc] = buf;
-    }
+    // need to store a reference to this pbuf so we can release it
+    // once the send is complete
+    send_map[desc] = buf;
 
     // regardless of whether to perform delayed deletion of the pbuf or not,
     // we still perform delayed deletion of the virtqueue desc
@@ -377,7 +372,6 @@ int VirtioNetDevice::SendThread()
 #if DEBUG_NET
                 klog("virtio: net: releasing pbuf %p\n", iter->second);
 #endif
-                net_deallocate_pbuf(iter->second);
                 send_map.erase(iter);
             }
 

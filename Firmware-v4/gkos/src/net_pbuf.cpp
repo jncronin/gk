@@ -8,116 +8,114 @@
 #include "linux_types.h"
 #include "logger.h"
 
-template <unsigned int bsize, unsigned int nbufs> class PBufAllocator
+int PBufAllocator::init(size_t bufsize, size_t bufcount)
 {
-    protected:
-        Spinlock sl;
-        DECLARE_BITMAP(bmp, nbufs);
-        PMemBlock pmb;
-        VMemBlock vmb;
-        size_t nalloc = 0;
+    bsize = bufsize;
+    nbufs = bufcount;
+    bmp = Bitmap(nbufs);
 
-    public:
-        int init()
-        {
-            pmb = Pmem.acquire(bsize * nbufs);
-            if(!pmb.valid)
-            {
-                klog("net: pbuf: pmb invalid\n");
-                return -1;
-            }
-            vmb = vblock_alloc(vblock_size_for(pmb.length), false, true, false);
-            if(!vmb.valid)
-            {
-                klog("net: pbuv: vmb invalid\n");
-                return -1;
-            }
-            
-            if(vmem_map(vmb, pmb) != 0)
-            {
-                klog("net: pbuf: vmem_map failed\n");
-                return -1;
-            }
+    pmb = Pmem.acquire(bsize * nbufs);
+    if(!pmb.valid)
+    {
+        klog("net: pbuf: pmb invalid\n");
+        return -1;
+    }
+    vmb = vblock_alloc(vblock_size_for(pmb.length), false, true, false);
+    if(!vmb.valid)
+    {
+        klog("net: pbuv: vmb invalid\n");
+        return -1;
+    }
+    
+    if(vmem_map(vmb, pmb) != 0)
+    {
+        klog("net: pbuf: vmem_map failed\n");
+        return -1;
+    }
 
-            klog("net: pbufs: %u of size %u at %p virt/%p phys\n",
-                nbufs, bsize, (void *)vmb.base, (void *)pmb.base);
-            return 0;
-        }
+    for(size_t i = 0; i < bufcount; i++)
+    {
+        bmp.SetBit(i);
+    }
 
-        char *alloc()
-        {
-            CriticalGuard cg(sl);
+    klog("net: pbufs: %u of size %u at %p virt/%p phys\n",
+        nbufs, bsize, (void *)vmb.base, (void *)pmb.base);
+    return 0;
+}
 
-            auto bmp_id = find_first_zero_bit(bmp, nbufs);
-            if(bmp_id == nbufs)
-                return nullptr;
+void *PBufAllocator::alloc()
+{
+    CriticalGuard cg(sl);
 
-            auto ret = vmb.base + bmp_id * bsize;
+    auto bmp_id = bmp.FindFirstSet();
+    if(bmp_id == -1)
+        return nullptr;
 
-            set_bit(bmp_id, bmp);
-            nalloc++;
-            cg.unlock();
+    auto ret = vmb.base + bmp_id * bsize;
 
-            //klog("net: pbuf: alloc bit %u: %p\n", bmp_id, (void *)ret);
-            return (char *)ret;
-        }
+    bmp.ClearBit(bmp_id);
+    nalloc++;
+    cg.unlock();
 
-        bool free(char *p)
-        {
-            if((uintptr_t)p < vmb.base)
-            {
-                //klog("net: pbuf: invalid address passed to free (too low): %p vs %p\n", p,
-                //    (void *)vmb.base);
-                return false;
-            }
-            unsigned int cgid = ((uintptr_t)p - vmb.base) / bsize;
-            if(cgid >= nbufs)
-            {
-                //klog("net: pbuf: invalid address passed to free (too high): %p (cgid=%u)\n", p, cgid);
-                return false;
-            }
+    //klog("net: pbuf: alloc bit %u: %p\n", bmp_id, (void *)ret);
+    return (char *)ret;
+}
 
-            CriticalGuard cg(sl);
-            if(test_bit(cgid, bmp))
-            {
-                clear_bit(cgid, bmp);
-                nalloc--;
-                return true;
-            }
-            else
-            {
-                klog("net: pbuf: double free\n");
-                return false;
-            }
-        }
+bool PBufAllocator::free(void *p)
+{
+    if((uintptr_t)p < vmb.base)
+    {
+        //klog("net: pbuf: invalid address passed to free (too low): %p vs %p\n", p,
+        //    (void *)vmb.base);
+        return false;
+    }
+    unsigned int cgid = ((uintptr_t)p - vmb.base) / bsize;
+    if(cgid >= nbufs)
+    {
+        //klog("net: pbuf: invalid address passed to free (too high): %p (cgid=%u)\n", p, cgid);
+        return false;
+    }
 
-        size_t nfree()
-        {
-            CriticalGuard cg(sl);
-            return nbufs - nalloc;
-        }
-};
+    CriticalGuard cg(sl);
+    if(!bmp.TestBit(cgid))
+    {
+        bmp.SetBit(cgid);
+        nalloc--;
+        return true;
+    }
+    else
+    {
+        klog("net: pbuf: double free\n");
+        return false;
+    }
+}
+
+size_t PBufAllocator::nfree()
+{
+    CriticalGuard cg(sl);
+    return nbufs - nalloc;
+}
 
 constexpr const unsigned int npbufs = PAGE_SIZE / PBUF_SIZE;
 constexpr const unsigned int nspbufs = PAGE_SIZE / SPBUF_SIZE;
 constexpr const size_t nbufpools = NET_PBUF_POOL_COUNT;
 
-static PBufAllocator<PBUF_SIZE, npbufs> ba[NET_PBUF_POOL_COUNT];
-static PBufAllocator<SPBUF_SIZE, nspbufs> sba[NET_PBUF_POOL_COUNT];
+static PBufAllocator ba[NET_PBUF_POOL_COUNT];
+static PBufAllocator sba[NET_PBUF_POOL_COUNT];
 
 int init_pbufs()
 {
     for(auto i = 0u; i < NET_PBUF_POOL_COUNT; i++)
     {
-        new (&ba[i]) PBufAllocator<PBUF_SIZE, npbufs>();
-        new (&sba[i]) PBufAllocator<SPBUF_SIZE, nspbufs>();
+        new (&ba[i]) PBufAllocator();
+        new (&sba[i]) PBufAllocator();
 
-        if(ba[i].init() != 0)
+        if(ba[i].init(PBUF_SIZE, npbufs) != 0)
         {
             klog("net: pbuf: ba.init() failed\n");
             return -1;
         }
-        if(sba[i].init() != 0)
+        if(sba[i].init(SPBUF_SIZE, nspbufs) != 0)
         {
             klog("net: pbuf: sba.init() failed\n");
             return -1;
@@ -130,8 +128,23 @@ pbuf_t net_allocate_pbuf(size_t n, unsigned int pool, size_t offset)
 {
     if(pool >= NET_PBUF_POOL_COUNT)
         return nullptr;
-    
-    auto act_size = n + sizeof(PBuf) + offset + NET_SIZE_ETHERNET_FOOTER;
+
+    auto ret = std::make_shared<PBuf>(n, pool, offset);
+    if(!ret->Valid())
+        return nullptr;
+    else
+        return ret;
+}
+
+PBuf::PBuf(size_t n, unsigned int pool, size_t offset)
+{
+    if(pool >= NET_PBUF_POOL_COUNT)
+    {
+        ptr = nullptr;
+        return;
+    }
+
+    auto act_size = n + offset + NET_SIZE_ETHERNET_FOOTER;
     if(act_size <= SPBUF_SIZE)
     {
         auto ret = sba[pool].alloc();
@@ -141,12 +154,12 @@ pbuf_t net_allocate_pbuf(size_t n, unsigned int pool, size_t offset)
             {
                 klog("ERROR: unaligned spbuf\n");
             }
-            auto b = (pbuf_t)ret;
-            *b = PBuf();
-            b->off = offset + sizeof(PBuf);
-            b->len = n;
-            b->total_len = SPBUF_SIZE - sizeof(PBuf);
-            return b;
+            ptr = ret;
+            off = offset;
+            len = n;
+            total_len = SPBUF_SIZE;
+            pba = &sba[pool];
+            return;
         }
     }
     if(act_size <= PBUF_SIZE)
@@ -158,31 +171,24 @@ pbuf_t net_allocate_pbuf(size_t n, unsigned int pool, size_t offset)
             {
                 klog("ERROR: unaligned pbuf\n");
             }
-            auto b = (pbuf_t)ret;
-            *b = PBuf();
-            b->off = offset + sizeof(PBuf);
-            b->len = n;
-            b->total_len = PBUF_SIZE - sizeof(PBuf);
-            return b;
+            ptr = ret;
+            off = offset;
+            len = n;
+            total_len = PBUF_SIZE;
+            pba = &ba[pool];
+            return;
         }
     }
-    return nullptr;
+
+    // fail to allocate
+    ptr = nullptr;
 }
 
-void net_deallocate_pbuf(pbuf_t p)
+PBuf::~PBuf()
 {
+    if(ptr && pba)
     {
-        CriticalGuard cg(p->sl);
-        if(p->nrefs > 0) p->nrefs--;
-        if(p->nrefs > 0)
-            return;
-    }
-    for(auto i = 0u; i < NET_PBUF_POOL_COUNT; i++)
-    {
-        if(ba[i].free((char *)p))
-            return;
-        if(sba[i].free((char *)p))
-            return;
+        pba->free(ptr);
     }
 }
 
@@ -191,11 +197,9 @@ size_t net_pbuf_nfree(unsigned int pool)
     return ba[pool].nfree();
 }
 
-int PBuf::AddReference()
+bool PBuf::Valid() const
 {
-    CriticalGuard cg(sl);
-    nrefs++;
-    return (int)nrefs;
+    return ptr != nullptr;
 }
 
 size_t PBuf::GetSize()
@@ -207,7 +211,7 @@ size_t PBuf::GetSize()
 void *PBuf::Ptr()
 {
     CriticalGuard cg(sl);
-    return (void *)((uint8_t *)this + off);
+    return (void *)((uint8_t *)ptr + off);
 }
 
 char *PBuf::Ptr(size_t offset)
@@ -235,7 +239,7 @@ int PBuf::AdjustStart(ssize_t amount)
     {
         auto incr_amount = (size_t)(-amount);
         // increase the space at front, i.e. move offset backwards, increase len
-        if(incr_amount > (off - sizeof(PBuf)))
+        if(incr_amount > off)
         {
             klog("net: pbuf: adjust_start: add_remove_amount (-%u) too negative\n",
                 incr_amount);
