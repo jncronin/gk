@@ -159,6 +159,7 @@ PBuf::PBuf(size_t n, unsigned int pool, size_t offset)
             len = n;
             total_len = SPBUF_SIZE;
             pba = &sba[pool];
+            //klog("net: pbuf: allocate size %u @ %p: %p\n", act_size, this, ptr);
             return;
         }
     }
@@ -176,11 +177,13 @@ PBuf::PBuf(size_t n, unsigned int pool, size_t offset)
             len = n;
             total_len = PBUF_SIZE;
             pba = &ba[pool];
+            //klog("net: pbuf: allocate size %u @ %p: %p\n", act_size, this, ptr);
             return;
         }
     }
 
     // fail to allocate
+    //klog("net: pbuf: fail to allocate size %u\n", act_size);
     ptr = nullptr;
 }
 
@@ -188,7 +191,8 @@ PBuf::~PBuf()
 {
     if(ptr && pba)
     {
-        pba->free(ptr);
+        [[maybe_unused]] auto fret = pba->free(ptr);
+        //klog("net: pbuf: deallocate %p: %p: %s\n", this, ptr, fret ? "success" : "fail");
     }
 }
 
