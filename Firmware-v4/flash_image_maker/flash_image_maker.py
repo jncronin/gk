@@ -62,3 +62,8 @@ with open(args.output_file, "wb") as f:
 # run with: ./build/qemu-system-aarch64 -machine gk -kernel ~/jncro/source/repos/gk/Firmware-v4/fsbl-a/build/gkv4_fsbl_a.elf -m 1G -pflash ~/jncro/source/repos/gk/Firmware-v4/flash_image_maker/test.img -drive id=sd0,file=$HOME/sd.qcow2,format=qcow2,if=none -device virtio-blk-device,drive=sd0 -netdev tap,id=net0,ifname=tap0,script=no,downscript=no -device virtio-net-device,netdev=net0 -monitor stdio -s
 
 # for net packet dump: -object filter-dump,id=net0,netdev=net0,file=dump.pcap
+
+
+# for mounting qcow2
+# sudo modprobe nbd max_part=8
+#  sudo qemu-nbd --connect=/dev/nbd0 ~/sd.qcow2 && sleep 0.2 && sudo mount -t vfat /dev/nbd0p1 /mnt/d && sudo cp gksshd-0.1.1-gk.tar.gz /mnt/d && sudo umount /mnt/d && sudo qemu-nbd --disconnect /dev/nbd0 
