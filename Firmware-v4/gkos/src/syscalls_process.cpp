@@ -244,6 +244,11 @@ int syscall_kill(pid_t pid, int sig, int *_errno)
         return -1;
     }
 
+    auto cp = GetCurrentProcessForCore();
+
+    klog("kill: send %d to %s from %s\n", sig, p->name.c_str(),
+        cp ? cp->name.c_str() : "unknown");
+
     switch(sig)
     {
         case SIGKILL:
@@ -252,7 +257,6 @@ int syscall_kill(pid_t pid, int sig, int *_errno)
             break;
 
         default:
-            klog("kill: send %d to %s\n", sig, p->name.c_str());
             break;
     }
 
