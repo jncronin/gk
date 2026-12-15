@@ -844,7 +844,7 @@ bool net_tcp_decorate_packet(pbuf_t,
     uint32_t seq_id, uint32_t ack_id,
     unsigned int flags,
     const char *opts, size_t optlen,
-    uint16_t wndsize,
+    size_t wndsize,
     const IP4Route *route = nullptr);
 void net_tcp_handle_sendto(const net_msg &m);
 

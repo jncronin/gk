@@ -30,7 +30,7 @@ static void net_tcp_send_empty_msg(const IP4Addr &dest, uint16_t port,
     uint32_t seq_id, uint32_t ack_id,
     const IP4Addr &src, uint16_t src_port,
     unsigned int flags,
-    uint16_t wnd_size);
+    size_t wnd_size);
 
 int net_handle_tcp_packet(const IP4Packet &pkt)
 {
@@ -116,7 +116,7 @@ static void net_tcp_send_empty_msg(const IP4Addr &dest, uint16_t port,
     uint32_t seq_id, uint32_t ack_id,
     const IP4Addr &src, uint16_t src_port,
     unsigned int flags,
-    uint16_t wnd_size)
+    size_t wnd_size)
 {
     IP4Route route;
     auto route_ret = net_ip_get_route_for_address(dest, &route);
@@ -917,7 +917,7 @@ bool net_tcp_decorate_packet(pbuf_t buf,
     uint32_t seq_id, uint32_t ack_id,
     unsigned int flags,
     const char *opts, size_t optlen,
-    uint16_t wnd_size,
+    size_t wnd_size,
     const IP4Route *route)
 {
     auto actoptlen = ((optlen + 3) / 4) * 4;
@@ -932,6 +932,8 @@ bool net_tcp_decorate_packet(pbuf_t buf,
     hdr[12] = static_cast<uint8_t>((data_offset << 4) & 0xffU);
     hdr[13] = flags;
 
+    if(wnd_size > 65535)
+        wnd_size = 65535;   // TODO: handle window scaling
     *reinterpret_cast<uint16_t *>(&hdr[14]) = htons(wnd_size);
 
     *reinterpret_cast<uint16_t *>(&hdr[16]) = 0;    // checksum
