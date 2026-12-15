@@ -96,7 +96,7 @@ size_t PBufAllocator::nfree()
     return nbufs - nalloc;
 }
 
-constexpr const unsigned int npbufs = PAGE_SIZE / PBUF_SIZE;
+constexpr const unsigned int npbufs = 4 * 1024 * 1024 / PBUF_SIZE;
 constexpr const unsigned int nspbufs = PAGE_SIZE / SPBUF_SIZE;
 constexpr const size_t nbufpools = NET_PBUF_POOL_COUNT;
 

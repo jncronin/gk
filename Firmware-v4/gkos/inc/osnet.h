@@ -26,7 +26,7 @@
 #endif
 #define EOK 0
 
-#define GK_NET_SOCKET_RECVBUF_QUEUE_LENGTH      64
+#define GK_NET_SOCKET_RECVBUF_QUEUE_LENGTH      256
 
 #define SRAM4_DATA 
 
@@ -514,8 +514,8 @@ class Socket : public std::enable_shared_from_this<Socket>
     protected:
         Socket() = default;
 
-        size_t sendbufsize = 32768u;
-        size_t recvbufsize = 32768u;
+        size_t sendbufsize = 262144u;
+        size_t recvbufsize = 262144u;
 
     public:
         Spinlock sl;

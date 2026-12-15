@@ -314,7 +314,9 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                         rp.from = peer_addr;
                         rp.from_port = peer_port;
 
-                        if(buf->GetSize() <= _FreeRecvBufSpace() && recv_packets.Write(rp))
+                        auto cur_wnd = _FreeRecvBufSpace();
+
+                        if(buf->GetSize() <= cur_wnd && recv_packets.Write(rp))
                         {
                             n_data_received += buf->GetSize();
                             //klog("net: tcp received packet of size %zu\n", buf->GetSize());
@@ -354,8 +356,17 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                         }
                         else
                         {
-                            klog("net: dropped packet of size %zu as recv_packets overflowed\n",
-                                buf->GetSize());
+                            if(buf->GetSize() > cur_wnd)
+                            {
+                                klog("net: dropped packet of size %zu as larger than current window (%zu)\n",
+                                    buf->GetSize(),
+                                    cur_wnd);
+                            }
+                            else
+                            {
+                                klog("net: dropped packet of size %zu as recv_packets overflowed\n",
+                                    buf->GetSize());
+                            }
                         }
                     }
                     else if(seq_discrepancy > 0)
