@@ -303,7 +303,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                     seq_id - peer_seq_start,
                     seq_id + buf->GetSize() - peer_seq_start,
                     n_data_received); */
-                auto seq_discrepancy = static_cast<int32_t>((peer_seq_start + n_data_received) - seq_id);
+                auto seq_discrepancy = static_cast<int32_t>(seq_id - (peer_seq_start + n_data_received));
                 //if(seq_discrepancy >= 0)
                 {
                     if(seq_discrepancy == 0)
@@ -333,7 +333,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                                 rp_ooo.from = peer_addr;
                                 rp_ooo.from_port = peer_port;
 
-                                if(recv_packets.Write(rp))
+                                if(recv_packets.Write(rp_ooo))
                                 {
                                     //klog("net: tcp: reconstituting packet with seqid %u\n", n_data_received);
                                     n_data_received += iter->second.buf->GetSize();
@@ -358,7 +358,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                                 buf->GetSize());
                         }
                     }
-                    else
+                    else if(seq_discrepancy > 0)
                     {
                         // see if we can store the data for reconstituting later
                         if((seq_discrepancy + buf->GetSize()) <= _FreeRecvBufSpace())
