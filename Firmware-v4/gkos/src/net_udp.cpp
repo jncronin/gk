@@ -79,6 +79,11 @@ int net_handle_udp_packet(const IP4Packet &pkt)
     return sck->HandlePacket(pkt.contents, pkt.src, src_port);
 }
 
+UDPSocket::UDPSocket() : IP4Socket(true)
+{
+    bound_addr.proto = IPPROTO_UDP;
+}
+
 int UDPSocket::BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno)
 {
     if(addrlen != sizeof(sockaddr_in))
@@ -88,7 +93,7 @@ int UDPSocket::BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno)
     }
 
     auto saddr = *reinterpret_cast<const sockaddr_in *>(addr);
-    port = saddr.sin_port;
+    local_port() = saddr.sin_port;
 
     if(saddr.sin_family != AF_INET)
     {
@@ -100,12 +105,12 @@ int UDPSocket::BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno)
     if(already_bound_sck && !can_rebind(*already_bound_sck, *this))
     {
         *_errno = EADDRINUSE;
-        port = 0;
+        local_port() = 0;
         return -1;
     }
 
     bound_udp_sockets[saddr] = std::static_pointer_cast<UDPSocket>(shared_from_this());
-    bound_addr = saddr.sin_addr.s_addr;
+    local_addr() = saddr.sin_addr.s_addr;
 
     return 0;
 }
@@ -117,8 +122,7 @@ int UDPSocket::HandlePacket(pbuf_t buf, uint32_t src_addr, uint16_t src_port)
     recv_packet rp;
     rp.buf = buf;
     rp.rptr = 0;
-    rp.from = src_addr;
-    rp.from_port = src_port;
+    sockaddr_as<sockaddr_in>(rp.from) = make_sockaddr_in(src_addr, src_port);
 
     if(buf->GetSize() <= _FreeRecvBufSpace() && recv_packets.Write(rp))
     {
@@ -147,7 +151,7 @@ int UDPSocket::RecvFromAsync(SocketData *sd, int *_errno)
     {
         net_msg msg;
         msg.msg_type = net_msg::net_msg_type::HandleWaitingReads;
-        msg.d = this;
+        msg.d = shared_from_this();
         net_queue_msg(msg);
         return -2;
     }
@@ -238,7 +242,7 @@ bool UDPSocket::SendToInt(const net_msg &m)
     // if we are not bound to a port/addr, we need to choose the appropriate source address, and a random port
     IP4Route *route_ptr = nullptr;
     IP4Route route;
-    if(!bound_addr.get() || !port)
+    if(!local_addr() || !local_port())
     {
         IP4Addr targ_addr(ip4addr->sin_addr.s_addr);
         // we need to identify the appropriate route, and use the ip address of that route
@@ -248,7 +252,7 @@ bool UDPSocket::SendToInt(const net_msg &m)
             return false;
         }
         route_ptr = &route; // may as well cache the route so no need to calculate later
-        bound_addr = route.addr.addr;
+        local_addr() = route.addr.addr;
 
         // now find a free port
         for(auto test_port = 1024u; test_port < 65000u; test_port++)
@@ -256,7 +260,7 @@ bool UDPSocket::SendToInt(const net_msg &m)
             sockaddr_in test_addr;
 
             test_addr.sin_family = AF_INET;
-            test_addr.sin_addr.s_addr = bound_addr;
+            test_addr.sin_addr.s_addr = local_addr();
             test_addr.sin_port = htons(test_port);
 
             auto csck = udp_is_bound(test_addr);
@@ -264,19 +268,19 @@ bool UDPSocket::SendToInt(const net_msg &m)
             {
                 // found an appropriate port
                 bound_udp_sockets[test_addr] = std::static_pointer_cast<UDPSocket>(shared_from_this());
-                port = test_addr.sin_port;
+                local_port() = test_addr.sin_port;
                 break;
             }
         }
 
-        if(!port)
+        if(!local_port())
         {
             klog("net: udp: sendto: socket not bound and free port not found\n");
-            bound_addr = 0U;
+            local_addr() = 0U;
             return false;
         }
-        klog("net: udp: sendto: socket not bound - binding to %s:%u\n",
-            bound_addr.ToString().c_str(), ntohs(port));
+        klog("net: udp: sendto: socket not bound - binding to %s\n",
+            sockaddr_ToString(local()).c_str());
     }
 
     if(msg.sd.d.empty())
@@ -302,7 +306,7 @@ bool UDPSocket::SendToInt(const net_msg &m)
                 auto ipaddr = (sockaddr_in *)&msg.sd.other;
                 sret = net_udp_decorate_packet(msg.sd.d[0],
                     ipaddr->sin_addr.s_addr, ipaddr->sin_port,
-                    bound_addr, port, route_ptr);
+                    local_addr(), local_port(), route_ptr);
             }
             break;
 

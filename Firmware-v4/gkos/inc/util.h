@@ -26,4 +26,25 @@ template <typename T> constexpr T align_power_2(T x)
     return (x + (hb_shift - 1)) & ~(hb_shift - 1);
 }
 
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+
+// Combine multiple hashes
+template <typename T>
+inline void hash_combine(std::size_t& cur_hash, const T& new_val) noexcept {
+    std::size_t h = std::hash<T>{}(new_val);
+
+    cur_hash ^= h + 0x517cc1b727220a95ULL + (cur_hash << 6) + (cur_hash >> 2);
+}
+
+// Convenience helper to hash multiple fields at once
+template <typename... Ts>
+inline std::size_t hash_all(const Ts&... vals) noexcept {
+    std::size_t seed = 0;
+    (hash_combine(seed, vals), ...);
+    return seed;
+}
+
 #endif

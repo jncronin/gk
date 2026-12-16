@@ -487,6 +487,12 @@ uint16_t net_ip_calc_checksum(const char *data, size_t n)
     );
 }
 
+IP4Socket::IP4Socket(bool _is_dgram) : is_dgram(_is_dgram)
+{ 
+    bound_addr.local.sa_family = AF_INET; 
+    bound_addr.remote.sa_family = AF_INET;
+}
+
 void IP4Socket::HandleWaitingReads()
 {
     // we should have the spinlock at this point
@@ -542,10 +548,7 @@ void IP4Socket::HandleWaitingReads()
             nread += to_read;
 
             // store the from location, if any
-            auto saddr4 = reinterpret_cast<struct sockaddr_in *>(&rwt.sd->other);
-            saddr4->sin_family = AF_INET;
-            saddr4->sin_addr.s_addr = rp->from;
-            saddr4->sin_port = rp->from_port;
+            sockaddr_as<sockaddr_in>(rwt.sd->other) = sockaddr_as<sockaddr_in>(rp->from);
 
             /* This packet can be removed from the queue if:
                 It is a dgram
@@ -583,4 +586,40 @@ void IP4Socket::HandleWaitingReads()
 
     if(recv_packets.empty())
         ev_in.Signal(false);
+}
+
+in_addr_t &IP4Socket::local_addr()
+{
+    return sockaddr_as<sockaddr_in>(bound_addr.local).sin_addr.s_addr;
+}
+
+in_addr_t &IP4Socket::remote_addr()
+{
+    return sockaddr_as<sockaddr_in>(bound_addr.remote).sin_addr.s_addr;
+}
+
+uint16_t &IP4Socket::local_port()
+{
+    return sockaddr_as<sockaddr_in>(bound_addr.local).sin_port;
+}
+
+uint16_t &IP4Socket::remote_port()
+{
+    return sockaddr_as<sockaddr_in>(bound_addr.remote).sin_port;
+}
+
+sockaddr_in &IP4Socket::local()
+{
+    return sockaddr_as<sockaddr_in>(bound_addr.local);
+}
+
+sockaddr_in &IP4Socket::remote()
+{
+    return sockaddr_as<sockaddr_in>(bound_addr.remote);
+}
+
+std::string sockaddr_ToString(const sockaddr_in &v)
+{
+    IP4Addr addr(v.sin_addr.s_addr);
+    return addr.ToString() + ":" + std::to_string(ntohs(v.sin_port));
 }

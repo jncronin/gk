@@ -189,6 +189,7 @@ class SocketFile : public File
         int Close2(int *_errno);
 
         SocketFile(std::shared_ptr<Socket> sck);
+        ~SocketFile();
 
         std::shared_ptr<Socket> sck;
 };

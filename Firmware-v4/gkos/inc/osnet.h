@@ -18,6 +18,8 @@
 #include "osfile.h"
 #include "thread.h"
 #include "bitmap.h"
+#include "osnet_sockaddr.h"
+#include "util.h"
 
 //#include <driver/include/m2m_types.h>
 
@@ -328,6 +330,10 @@ class IP4Route
 };
 
 class Socket;
+
+using PSocket = std::shared_ptr<Socket>;
+using WPSocket = std::weak_ptr<Socket>;
+
 class UDPSocket;
 class TCPSocket;
 class IP4Socket;
@@ -362,6 +368,7 @@ struct net_msg
         ArpRequestAndSend,
         HandleWaitingReads,
         DeleteIPAddressForIface,
+        CloseSocket,
     };
 
     net_msg_type msg_type;
@@ -399,7 +406,7 @@ struct net_msg
         recvdata_t,
         senddata_t,
         IP4Address,
-        Socket *> d;
+        std::shared_ptr<Socket>> d;
 };
 
 // error list
@@ -412,6 +419,7 @@ struct net_msg
 #define NET_DEFER       -6
 #define NET_NOROUTE     -7
 #define NET_NOTFOUND    -9
+#define NET_ADDRINUSE   -10
 
 /* Keep these a multiple of cache line size */
 #define PBUF_SIZE       1664U
@@ -505,8 +513,7 @@ struct recv_packet
     pbuf_t buf;
     size_t rptr;
 
-    IP4Addr from;
-    uint16_t from_port;
+    sockaddr from;
 };
 
 class Socket : public std::enable_shared_from_this<Socket>
@@ -537,6 +544,8 @@ class Socket : public std::enable_shared_from_this<Socket>
         bool is_closing = false;
         bool reuseaddr = false;
 
+        sockaddr_pair bound_addr;
+
         virtual int BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno);
         virtual int RecvFromAsync(SocketData *sd, int *_errno);
         virtual int SendToAsync(const void *buf, size_t len, int flags,
@@ -547,6 +556,7 @@ class Socket : public std::enable_shared_from_this<Socket>
         virtual int CloseAsync(int *_errno);
         virtual void HandleWaitingReads();
         virtual bool SendToInt(const net_msg &m);
+        virtual int CloseInt();
 
         bool thread_is_blocking_for_recv = false;
         SimpleSignal *blocking_thread_signal = nullptr;
@@ -557,13 +567,16 @@ class Socket : public std::enable_shared_from_this<Socket>
 class IP4Socket : public Socket
 {
     protected:
-        IP4Socket(bool _is_dgram) : is_dgram(_is_dgram) {}
-
+        IP4Socket(bool _is_dgram);
     public:
-        
-        IP4Addr bound_addr = IP4Addr(0U);
-        uint16_t port = 0;
         bool is_dgram;
+
+        in_addr_t &local_addr();
+        uint16_t &local_port();
+        in_addr_t &remote_addr();
+        uint16_t &remote_port();
+        sockaddr_in &local();
+        sockaddr_in &remote();
 
         struct read_waiting_thread
         {
@@ -587,11 +600,9 @@ class TCPSocket : public IP4Socket
             uint64_t ms;
         };
 
-        uint64_t ms_fin_sent = 0ULL;
-
         struct pending_accept_req
         {
-            sockaddr_in from;
+            sockaddr from, to;
             uint32_t my_seq_start, peer_seq_start;
             uint32_t n_data_sent, n_data_received;
         };
@@ -599,7 +610,6 @@ class TCPSocket : public IP4Socket
         Thread *accept_t = nullptr;
         sockaddr *accept_from = nullptr;
         socklen_t *accept_fromlen = nullptr;
-        Thread *close_t = nullptr;
 
         int backlog_max;
 
@@ -620,14 +630,18 @@ class TCPSocket : public IP4Socket
         std::map<uint32_t, tcp_ooo_packet> out_of_order_packets;
 
         friend void net_tcp_handle_timeouts();
-        TCPSocket() : IP4Socket(false) {}
+        TCPSocket();
 
     public:
         static std::shared_ptr<TCPSocket> MakeSocket();
 
+        // timeouts for closing
+        kernel_time close_begin = kernel_time_invalid();
+
         enum tcp_socket_state_t
         {
             Unbound,
+            Bound,
             Listen,
             SynSent,
             SynReceived,
@@ -641,7 +655,8 @@ class TCPSocket : public IP4Socket
             Closed
         };
 
-        tcp_socket_state_t state = Unbound;
+        tcp_socket_state_t _state = Unbound;
+        tcp_socket_state_t change_state(tcp_socket_state_t new_state);
 
         uint32_t peer_seq_start = 0UL;
         uint32_t my_seq_start = 0UL;
@@ -651,9 +666,6 @@ class TCPSocket : public IP4Socket
         uint32_t n_data_sent = 0UL;
 
         uint64_t last_data_timestamp = 0ULL;
-
-        IP4Addr peer_addr;
-        uint16_t peer_port;
 
         int HandlePacket(pbuf_t buf,
             IP4Addr src, uint16_t src_port,
@@ -670,14 +682,14 @@ class TCPSocket : public IP4Socket
         int RecvFromAsync(SocketData *sd, int *_errno);
         int SendToAsync(const void *buf, size_t len, int flags,
             const struct sockaddr *dest_addr, socklen_t addrlen, int *_errno);
-        int CloseAsync(int *_errno);
+        int CloseInt();
 };
 
 class net_msg;
 class UDPSocket : public IP4Socket
 {
     protected:
-        UDPSocket() : IP4Socket(true) {}
+        UDPSocket();
 
     public:
         static std::shared_ptr<UDPSocket> MakeSocket();
@@ -702,71 +714,8 @@ class RawSocket : public Socket
 
 };
 
-int net_bind_udpsocket(UDPSocket *sck);
-int net_bind_tcpsocket(TCPSocket *sck);
-
 int net_set_ip_address(const IP4Address &ip);
 int net_delete_ip_address_for_iface(const NetInterface *iface);
-
-/* comparison/hash functions for sockaddr_in */
-struct sockaddr_pair
-{
-    sockaddr_in src, dest;
-
-    struct sockaddr_pair dest_any() const
-    {
-        sockaddr_pair ret;
-        ret.src = src;
-        ret.dest = dest;
-        ret.dest.sin_addr.s_addr = 0UL;
-        return ret;
-    }
-};
-namespace std
-{
-    template<> struct hash<sockaddr_in>
-    {
-        size_t operator()(const sockaddr_in &s) const noexcept
-        {
-            return std::hash<uint32_t>{}(s.sin_addr.s_addr) ^ std::hash<uint16_t>{}(s.sin_port);
-        }
-    };
-    template<> struct equal_to<sockaddr_in>
-    {
-        bool operator()(const sockaddr_in &lhs, const sockaddr_in &rhs) const noexcept
-        {
-            if(lhs.sin_addr.s_addr != rhs.sin_addr.s_addr)
-                return false;
-            if(lhs.sin_port != rhs.sin_port)
-                return false;
-            return true;
-        }
-    };
-
-    template<> struct hash<sockaddr_pair>
-    {
-        size_t operator()(const sockaddr_pair &s) const noexcept
-        {
-            return std::hash<sockaddr_in>{}(s.src) ^
-                std::hash<sockaddr_in>{}(s.dest);
-        }
-    };
-    template<> struct equal_to<sockaddr_pair>
-    {
-        bool operator()(const sockaddr_pair &lhs, const sockaddr_pair &rhs) const noexcept
-        {
-            if(lhs.src.sin_addr.s_addr != rhs.src.sin_addr.s_addr)
-                return false;
-            if(lhs.src.sin_port != rhs.src.sin_port)
-                return false;
-            if(lhs.dest.sin_addr.s_addr != rhs.dest.sin_addr.s_addr)
-                return false;
-            if(lhs.dest.sin_port != rhs.dest.sin_port)
-                return false;
-            return true;
-        }
-    };
-}
 
 /* socket interface for kernel threads */
 #ifdef __cplusplus
@@ -863,5 +812,12 @@ struct net_ntpc_thread_params
 void *net_ntpc_thread(void *p);
 
 std::vector<IP4Addr> net_dns_lookup(const std::string &host);
+
+PSocket net_socket_is_bound(const sockaddr_proto &addr, bool check_local_any);
+PSocket net_socket_is_connected(const sockaddr_pair &addr);
+int net_socket_bind(const sockaddr_proto &addr, PSocket psck);
+int net_socket_connect(const sockaddr_pair &addr, PSocket psck);
+int net_socket_unbind(const sockaddr_proto &addr, PSocket psck);
+int net_socket_disconnect(const sockaddr_pair &addr, PSocket psck);
 
 #endif

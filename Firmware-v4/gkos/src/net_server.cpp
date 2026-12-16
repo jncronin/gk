@@ -47,7 +47,7 @@ static void *net_thread(void *_params)
                     break;
 
                 case net_msg::net_msg_type::SendSocketData:
-                    std::get<Socket *>(m.d)->SendPendingData();
+                    std::get<std::shared_ptr<Socket>>(m.d)->SendPendingData();
                     break;
 
                 case net_msg::net_msg_type::ArpRequestAndSend:
@@ -55,7 +55,11 @@ static void *net_thread(void *_params)
                     break;
 
                 case net_msg::net_msg_type::HandleWaitingReads:
-                    std::get<Socket *>(m.d)->HandleWaitingReads();
+                    std::get<std::shared_ptr<Socket>>(m.d)->HandleWaitingReads();
+                    break;
+
+                case net_msg::net_msg_type::CloseSocket:
+                    std::get<std::shared_ptr<Socket>>(m.d)->CloseInt();
                     break;
             }
         }

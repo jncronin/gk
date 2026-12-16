@@ -35,18 +35,24 @@ int SocketFile::Bind(void *addr, unsigned int addrlen, int *_errno)
 
 int SocketFile::Close(int *_errno)
 {
-    // call Close on socket, actual deletion of socket happens later after fin-finack-ack sequence
-    return sck->CloseAsync(_errno);
+    // Do nothing, only close when all references to this SocketFile are closed
+    return 0;
 }
 
 int SocketFile::Close2(int *_errno)
 {
-    // delete underlying socket structure
+    return 0;
+}
+
+SocketFile::~SocketFile()
+{
     if(sck)
     {
+        // Could do this in Close2 which is guaranteed to only be called once for each SocketFile instance
+        int nerrno;
+        sck->CloseAsync(&nerrno);
         sck = nullptr;
     }
-    return 0;
 }
 
 int SocketFile::Listen(int backlog, int *_errno)

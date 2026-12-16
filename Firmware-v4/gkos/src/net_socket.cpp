@@ -2,6 +2,265 @@
 #include "syscalls_int.h"
 #include "process.h"
 
+/* system wide list of sockets, specfied by a 5-ish-tuple:
+    protocol (always)
+    local:
+        port/addr (AF_INET)
+        sun_path (AF_UNIX)
+    remote (if connected):
+        port/addr (AF_INET)
+        port/0 (AF_INET, INADDR_ANY)
+        sun_path (AF_UNIX)
+
+    allows multiple sockets per tuple _if_ SO_REUSEADDR/PORT
+*/
+static Spinlock s_bound_sockets, s_connected_sockets;
+struct rr_socket_list
+{
+    std::list<WPSocket> scks;
+    std::list<WPSocket>::iterator next = scks.end();
+
+    rr_socket_list() = default;
+    rr_socket_list(const rr_socket_list &other) : scks(other.scks), next(scks.end()) {}
+    rr_socket_list(rr_socket_list &&other) : scks(std::move(other.scks)), next(scks.end()) {}
+    rr_socket_list &operator=(const rr_socket_list &other)
+    {
+        if(this != &other)
+        {
+            scks = other.scks;
+            next = scks.end();
+        }
+        return *this;
+    }
+    rr_socket_list &operator=(rr_socket_list &&other)
+    {
+        if(this != &other)
+        {
+            scks = std::move(other.scks);
+            next = scks.end();
+            other.next = other.scks.end();
+        }
+        return *this;
+    }
+
+    PSocket get_next()
+    {
+        while(!scks.empty())
+        {
+            if(next == scks.end())
+                next = scks.begin();
+            auto curv = next->lock();
+            if(curv)
+            {
+                next++;
+                return curv;
+            }
+            else
+            {
+                next = scks.erase(next);
+            }
+        }
+        return nullptr;
+    }
+
+    void insert(PSocket sck)
+    {
+        scks.insert(next, sck);
+    }
+
+    int remove(PSocket sck)
+    {
+        bool removed = false;
+        for(auto iter = scks.begin(); iter != scks.end();)
+        {
+            auto csck = iter->lock();
+            if(!csck || csck == sck)
+            {
+                // either no entry or the one we wish to delete
+                if(iter == next)
+                {
+                    if(next == scks.end())
+                        next = scks.begin();
+                    else
+                        next++;
+                }
+                iter = scks.erase(iter);
+
+                if(csck == sck)
+                    removed = true;
+            }
+            else
+            {
+                iter++;
+            }
+        }
+
+        if(removed)
+        {
+            if(scks.empty())
+                return NET_OK;
+            else
+                return NET_ADDRINUSE;
+        }
+        else
+        {
+            return NET_NOTUS;
+        }
+    }
+};
+
+template <class T> using SocketList_t = std::unordered_map<T, rr_socket_list>;
+using BoundSocketList_t = SocketList_t<sockaddr_proto>;
+using ConnectedSocketList_t = SocketList_t<sockaddr_pair>;
+static BoundSocketList_t bound_sockets;
+static ConnectedSocketList_t connected_sockets;
+
+template <class T> static PSocket _net_is_boundconnected(
+    SocketList_t<T> &list,
+    const T &addr, bool check_local_any)
+{
+    /* check actual address first */
+    auto fval = list.find(addr);
+    if(fval != list.end())
+    {
+        auto ret = fval->second.get_next();
+        if(ret)
+            return ret;
+        else
+        {
+            // clean up stale bound_socket_list structures
+            list.erase(fval);
+        }
+    }
+
+    /* Then with local address set to IPADDR_ANY or AF's equivalent */
+    if(!check_local_any)
+        return nullptr;
+    auto addr_any = addr.local_any();
+    return _net_is_boundconnected(list, addr_any, false);
+}
+
+template <class T> static int _net_socket_addboundconnected(
+    SocketList_t<T> &list,
+    const T &addr, PSocket sck)
+{
+    auto iter = list.find(addr);
+    if(iter != list.end())
+    {
+        iter->second.insert(sck);
+    }
+    else
+    {
+        rr_socket_list slist;
+        slist.insert(sck);
+        list[addr] = slist;
+    }
+    return NET_OK;
+}
+
+PSocket net_socket_is_bound(const sockaddr_proto &addr, bool check_local_any)
+{
+    CriticalGuard cg(s_bound_sockets);
+    return _net_is_boundconnected(bound_sockets, addr, check_local_any);
+}
+
+PSocket net_socket_is_connected(const sockaddr_pair &addr)
+{
+    CriticalGuard cg(s_connected_sockets);
+    // never accept IPADDR_ANY when processing packets for connected
+    //  sockets
+    return _net_is_boundconnected(connected_sockets, addr, false);
+}
+
+template <class T> static int _net_removelist(SocketList_t<T> &list,
+    const T &addr, PSocket sck)
+{
+    auto iter = list.find(addr);
+    if(iter == list.end())
+    {
+        return NET_NOTFOUND;
+    }
+    auto &rr = iter->second;
+    auto rr_remret = rr.remove(sck);
+    if(rr_remret == NET_OK)
+    {
+        // removal of the last entry
+        list.erase(iter);
+        return NET_OK;
+    }
+    else if(rr_remret == NET_ADDRINUSE)
+    {
+        // removal of an entry but others remain
+        return NET_OK;
+    }
+    else
+        return rr_remret;
+}
+
+int net_socket_unbind(const sockaddr_proto &addr, PSocket sck)
+{
+    CriticalGuard cg(s_bound_sockets);
+    klog("net: socket: unbind %s\n", sockaddr_ToString(addr.local).c_str());
+    return _net_removelist(bound_sockets, addr, sck);
+}
+
+int net_socket_disconnect(const sockaddr_pair &addr, PSocket sck)
+{
+    CriticalGuard cg(s_connected_sockets);
+    klog("net: socket: disconnect %s -> %s\n", sockaddr_ToString(addr.local).c_str(),
+        sockaddr_ToString(addr.remote).c_str());
+    return _net_removelist(connected_sockets, addr, sck);
+}
+
+int net_socket_bind(const sockaddr_proto &addr, PSocket psck)
+{
+    CriticalGuard cg(s_bound_sockets);
+    auto exist_sck = _net_is_boundconnected(bound_sockets, addr, true);
+    int ret = 0;
+    if(exist_sck)
+    {
+        /* both old and new sockets need to be reuseaddr */
+        if(exist_sck->reuseaddr && psck->reuseaddr)
+        {
+            ret = _net_socket_addboundconnected(bound_sockets, addr, psck);
+        }
+        else
+        {
+            ret = NET_ADDRINUSE;
+        }
+    }
+    else
+    {
+        ret = _net_socket_addboundconnected(bound_sockets, addr, psck);
+    }
+
+    klog("net: socket: bind %s %s\n", sockaddr_ToString(addr.local).c_str(),
+        (ret == NET_OK) ? "succeeded" : "failed");
+    return ret;
+}
+
+int net_socket_connect(const sockaddr_pair &addr, PSocket psck)
+{
+    CriticalGuard cg(s_connected_sockets);
+    auto exist_sck = _net_is_boundconnected(connected_sockets, addr, true);
+    int ret = 0;
+    if(exist_sck)
+    {
+        /* reuseaddr does not apply to connected sockets */
+        ret = NET_ADDRINUSE;
+    }
+    else
+    {
+        ret = _net_socket_addboundconnected(connected_sockets, addr, psck);
+    }
+
+    klog("net: socket: connect %s -> %s %s\n",
+        sockaddr_ToString(addr.local).c_str(),
+        sockaddr_ToString(addr.remote).c_str(),
+        (ret == NET_OK) ? "succeeded" : "failed");
+    return ret;
+}
+
 int net_deferred_return(int retval, int *_errno)
 {
     if(retval == -2)
@@ -59,7 +318,10 @@ int Socket::AcceptAsync(sockaddr *addr, socklen_t *addrlen, int *_errno)
 
 int Socket::CloseAsync(int *_errno)
 {
-    return 0;
+    net_msg m;
+    m.msg_type = net_msg::net_msg_type::CloseSocket;
+    m.d = shared_from_this();
+    return net_queue_msg(m);
 }
 
 void Socket::HandleWaitingReads()
@@ -70,6 +332,11 @@ void Socket::HandleWaitingReads()
 bool Socket::SendToInt(const net_msg &)
 {
     return false;
+}
+
+int Socket::CloseInt()
+{
+    return 0;
 }
 
 int syscall_socket(int domain, int type, int protocol, int *_errno)

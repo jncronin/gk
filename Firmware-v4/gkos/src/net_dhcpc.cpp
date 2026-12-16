@@ -117,7 +117,7 @@ static int send_discover(dhcpc_request &dr)
     pbuf->SetSize(datalen);
 
     return net_udp_decorate_packet(pbuf, 0xffffffffUL, htons(67),
-        0x00000000U, dr.sck->port, &route);
+        0x00000000U, dr.sck->local_port(), &route);
 }
 
 static int send_request(dhcpc_request &dr, const IP4Addr &yiaddr,
@@ -167,7 +167,7 @@ static int send_request(dhcpc_request &dr, const IP4Addr &yiaddr,
     pbuf->SetSize(datalen);
 
     return net_udp_decorate_packet(pbuf, 0xffffffffUL, htons(67),
-        0x00000000U, dr.sck->port, &route);
+        0x00000000U, dr.sck->local_port(), &route);
 }
 
 int net_dhcpc_begin_for_iface(NetInterface *iface)
@@ -206,7 +206,7 @@ int net_dhcpc_begin_for_iface(NetInterface *iface)
             klog("dhcpc: couldn't create new socket\n");
             return NET_NOMEM;
         }
-        dr.sck->port = htons(68);
+        dr.sck->local_port() = htons(68);
         dr.xid = rand();
         return send_discover(reqs.insert_or_assign(iface, dr).first->second);
     }

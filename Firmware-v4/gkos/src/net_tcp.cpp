@@ -15,10 +15,9 @@
 #define FLAG_ECE    0x40
 #define FLAG_CWR    0x80
 
-SRAM4_DATA static std::unordered_map<sockaddr_in, std::weak_ptr<TCPSocket>> bound_tcp_sockets;
-SRAM4_DATA static std::unordered_map<sockaddr_in, std::weak_ptr<TCPSocket>> listening_sockets;
-SRAM4_DATA static std::unordered_map<sockaddr_pair, std::weak_ptr<TCPSocket>> connected_sockets;
 SRAM4_DATA static Spinlock s_tcp;
+static std::unordered_set<std::shared_ptr<TCPSocket>> closing_sockets;
+static std::set<std::weak_ptr<TCPSocket>, std::owner_less<>> tcp_sockets;
 
 NET_DATA static char tcp_opts[] = {
     0x02, 0x04, 0x05, 0xb4,     // MSS = 1460
@@ -47,12 +46,15 @@ int net_handle_tcp_packet(const IP4Packet &pkt)
     auto flags = pc[13];
 
     sockaddr_pair sp;
-    sp.src.sin_family = AF_INET;
-    sp.src.sin_addr.s_addr = pkt.src;
-    sp.src.sin_port = src_port;
-    sp.dest.sin_family = AF_INET;
-    sp.dest.sin_addr.s_addr = pkt.dest;
-    sp.dest.sin_port = dest_port;
+    sp.proto = IPPROTO_TCP;
+    auto &local = sockaddr_as<sockaddr_in>(sp.local);
+    auto &remote = sockaddr_as<sockaddr_in>(sp.remote);
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = pkt.dest;
+    local.sin_port = dest_port;
+    remote.sin_family = AF_INET;
+    remote.sin_addr.s_addr = pkt.src;
+    remote.sin_port = src_port;
 
     auto opts = reinterpret_cast<const char *>(&pc[20]);
     auto optlen = hlen - 20;
@@ -60,54 +62,24 @@ int net_handle_tcp_packet(const IP4Packet &pkt)
     pkt.contents->AdjustStart(hlen);
 
     // find a listening or connected socket
-    std::shared_ptr<TCPSocket> sck = nullptr;
-
-    {
-        CriticalGuard cg(s_tcp);
-        // if not a syn, this must be aimed at a socket in the connected state
-        if(!(flags & FLAG_SYN))
-        {
-            auto fval = connected_sockets.find(sp);
-            if(fval == connected_sockets.end())
-            {
-                // try with ipaddr_any
-                fval = connected_sockets.find(sp.dest_any());
-            }
-            if(fval != connected_sockets.end())
-            {
-                sck = fval->second.lock();
-            }
-        }
-        if(!sck)
-        {
-            // either we are a syn packet or we haven't found a connected socket
-            //  this can apply to either syn in listening state or ack in synreceived state
-            auto fval = listening_sockets.find(sp.dest);
-            if(fval == listening_sockets.end())
-            {
-                // try ipaddr_any
-                fval = listening_sockets.find(sp.dest_any().dest);
-            }
-            if(fval != listening_sockets.end())
-            {
-                sck = fval->second.lock();
-            }
-            else if(flags & FLAG_SYN)
-            {
-                // actively refuse
-                net_tcp_send_empty_msg(pkt.src, src_port, 0, seq_id + 1 + pkt.contents->GetSize(),
-                    pkt.dest, dest_port, FLAG_RST | FLAG_ACK, 0);
-                return NET_OK;
-            }
-        }
-    }
-
+    PSocket sck = net_socket_is_connected(sp);
     if(!sck)
     {
+        sck = net_socket_is_bound(sp, true);
+    }
+    if(!sck)
+    {
+        if(flags & FLAG_SYN)
+        {
+            // actively refuse
+            net_tcp_send_empty_msg(pkt.src, src_port, 0, seq_id + 1 + pkt.contents->GetSize(),
+                pkt.dest, dest_port, FLAG_RST | FLAG_ACK, 0);
+        }
         return NET_NOTUS;
     }
 
-    return sck->HandlePacket(pkt.contents, IP4Addr(pkt.src), src_port,
+    auto tcpsck = std::static_pointer_cast<TCPSocket>(sck);
+    return tcpsck->HandlePacket(pkt.contents, IP4Addr(pkt.src), src_port,
         IP4Addr(pkt.dest), dest_port, seq_id, ack_id, flags,
         opts, optlen);
 }
@@ -129,6 +101,11 @@ static void net_tcp_send_empty_msg(const IP4Addr &dest, uint16_t port,
 
     net_tcp_decorate_packet(pbuf, dest, port, src, src_port,
         seq_id, ack_id, flags, nullptr, 0, wnd_size, &route);    
+}
+
+TCPSocket::TCPSocket() : IP4Socket(false)
+{
+    bound_addr.proto = IPPROTO_TCP;
 }
 
 int TCPSocket::handle_rst()
@@ -158,27 +135,20 @@ int TCPSocket::handle_closed(bool orderly)
         }
         rwt.t->ss.Signal();
     }
-    state = tcp_socket_state_t::Closed;
+    change_state(tcp_socket_state_t::Closed);
 
-    // remove the socket from the connected queue, if necessary
+    // remove the socket from any bound lists
+    net_socket_disconnect(bound_addr, shared_from_this());
+    net_socket_unbind(bound_addr, shared_from_this());
     {
         CriticalGuard cg(s_tcp);
-        auto iter = connected_sockets.begin();
-        while(iter != connected_sockets.end())
-        {
-            if(iter->second.lock().get() == this)
-            {
-                iter = connected_sockets.erase(iter);
-            }
-            else
-            {
-                iter++;
-            }
-        }
+        auto citer = closing_sockets.find(std::static_pointer_cast<TCPSocket>(shared_from_this()));
+        if(citer != closing_sockets.end())
+            closing_sockets.erase(citer);
     }
 
-    klog("tcp: socket closed %s:%u orderly = %s\n",
-        bound_addr.ToString().c_str(), ntohs(port), orderly ? "true" : "false");
+    klog("tcp: socket closed %s orderly = %s\n",
+        sockaddr_ToString(local()).c_str(), orderly ? "true" : "false");
 
     return NET_OK;
 }
@@ -205,7 +175,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
     }
 #endif
 
-    switch(state)
+    switch(_state)
     {
         case Closed:
             // shouldn't get here because we shouldn't be in a queue
@@ -228,6 +198,8 @@ int TCPSocket::HandlePacket(pbuf_t buf,
 
                 n_data_received = 1;
 
+                klog("net: tcp: SYN received on listening socket\n");
+
                 net_tcp_decorate_packet(pbuf, src, src_port,
                     dest, dest_port, my_seq_start, peer_seq_start + n_data_received,
                     FLAG_ACK | FLAG_SYN, tcp_opts, sizeof(tcp_opts), _FreeRecvBufSpace());
@@ -235,7 +207,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                 n_data_sent = 1;
 
                 last_data_timestamp = clock_cur_ms();
-                state = SynReceived;
+                change_state(SynReceived);
             }
             break;
 
@@ -249,9 +221,9 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                 {
                     // create a buffer
                     pending_accept_req par;
-                    par.from.sin_family = AF_INET;
-                    par.from.sin_addr.s_addr = src;
-                    par.from.sin_port = src_port;
+                    sockaddr_as<sockaddr_in>(par.from) = make_sockaddr_in(src, src_port);
+                    sockaddr_as<sockaddr_in>(par.to) = make_sockaddr_in(dest, dest_port);
+                    
                     par.my_seq_start = my_seq_start;
                     par.peer_seq_start = peer_seq_start;
                     par.n_data_received = n_data_received;
@@ -259,7 +231,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
 
                     // Return us to listening state - accept() call will receive new TCPSocket fildes,
                     //  we can silently handle a second connection awaiting another accept() call
-                    state = Listen;
+                    change_state(Listen);
 
                     // can we pair with a waiting thread?
                     if(accept_t)
@@ -311,8 +283,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                         recv_packet rp;
                         rp.buf = buf;
                         rp.rptr = 0;
-                        rp.from = peer_addr;
-                        rp.from_port = peer_port;
+                        rp.from = bound_addr.remote;
 
                         auto cur_wnd = _FreeRecvBufSpace();
 
@@ -332,8 +303,7 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                                 recv_packet rp_ooo;
                                 rp_ooo.buf = iter->second.buf;
                                 rp_ooo.rptr = 0;
-                                rp_ooo.from = peer_addr;
-                                rp_ooo.from_port = peer_port;
+                                rp_ooo.from = bound_addr.remote;
 
                                 if(recv_packets.Write(rp_ooo))
                                 {
@@ -420,15 +390,23 @@ int TCPSocket::HandlePacket(pbuf_t buf,
             }
             if(flags & FLAG_FIN)
             {
-                // peer requests close - send combined FIN/ACK
+                // peer requests close - send ACK and wait for user space to call close()
                 n_data_received++;
                 net_tcp_send_empty_msg(src, src_port, my_seq_start + n_data_sent,
-                        peer_seq_start + n_data_received, dest, dest_port, FLAG_FIN | FLAG_ACK,
-                        0UL);
-                state = tcp_socket_state_t::LastAck;
-                n_data_sent++;
-                ms_fin_sent = clock_cur_ms();
+                        peer_seq_start + n_data_received, dest, dest_port, FLAG_ACK,
+                        _FreeRecvBufSpace());
+                change_state(tcp_socket_state_t::CloseWait);
+                //n_data_sent++;
                 ev_hup.Signal();
+            }
+            break;
+
+        case CloseWait:
+            if(flags & FLAG_RST)
+            {
+                // peer has given up, close socket
+                ev_err.Signal();
+                handle_rst();
             }
             break;
 
@@ -449,21 +427,14 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                     my_seq_start + n_data_sent,
                     peer_seq_start + n_data_received,
                     dest, dest_port, FLAG_ACK, 0);
-                ms_fin_sent = clock_cur_ms();
                 
                 // immediate close
                 handle_closed(true);
-                if(close_t)
-                {
-                    close_t->ss_p.ival1 = 0;
-                    close_t->ss.Signal();
-                    close_t = nullptr;
-                }
             }
             else if(flags & FLAG_ACK)
             {
                 // expect further FIN
-                state = tcp_socket_state_t::FinWait2;
+                change_state(tcp_socket_state_t::FinWait2);
             }
             break;
 
@@ -475,16 +446,9 @@ int TCPSocket::HandlePacket(pbuf_t buf,
                     my_seq_start + n_data_sent,
                     peer_seq_start + n_data_received,
                     dest, dest_port, FLAG_ACK, 0);
-                ms_fin_sent = clock_cur_ms();
                 
                 // immediate close
                 handle_closed(true);
-                if(close_t)
-                {
-                    close_t->ss_p.ival1 = 0;
-                    close_t->ss.Signal();
-                    close_t = nullptr;
-                }
             }
             break;
 
@@ -494,58 +458,92 @@ int TCPSocket::HandlePacket(pbuf_t buf,
     return ret;
 }
 
-int TCPSocket::CloseAsync(int *_errno)
+int TCPSocket::CloseInt()
 {
+    // This happens on the net thread
+
     CriticalGuard cg(sl);
     int ret = 0;
-    if(state == tcp_socket_state_t::Established)
-    {
-        // need to send fin, and await fin/ack
-        net_tcp_send_empty_msg(peer_addr, peer_port,
-            my_seq_start + n_data_sent,
-            0,
-            bound_addr, port, FLAG_FIN, 0);
-        state = tcp_socket_state_t::FinWait1;
-        ms_fin_sent = clock_cur_ms();
-        close_t = GetCurrentThreadForCore();
-        ret = -2;
-    }
 
-    if(state == tcp_socket_state_t::Listen)
+    switch(_state)
     {
-        // remove from listen pool
-        CriticalGuard cg2(s_tcp);
-        auto iter = listening_sockets.begin();
-        while(iter != listening_sockets.end())
-        {
-            if(iter->second.lock().get() == this)
-            {
-                iter = listening_sockets.erase(iter);
-            }
-            else
-            {
-                iter++;
-            }
-        }
-    }
+        case tcp_socket_state_t::Unbound:
+            // do nothing
+            break;
 
-    if(state != tcp_socket_state_t::Unbound)
-    {
-        // remove from bound pool
-        CriticalGuard cg2(s_tcp);
-        auto iter = bound_tcp_sockets.begin();
-        while(iter != bound_tcp_sockets.end())
-        {
-            auto pbsck = iter->second.lock();
-            if(!pbsck || pbsck.get() == this)
+        /* All states below are bound, and need to potentially
+            ACK packets */
+        case tcp_socket_state_t::Bound:
+        case tcp_socket_state_t::Listen:
+        case tcp_socket_state_t::SynReceived:
             {
-                iter = bound_tcp_sockets.erase(iter);
+                CriticalGuard cg2(s_tcp);
+                // add to closing pool
+                closing_sockets.insert(std::static_pointer_cast<TCPSocket>(shared_from_this()));
+                change_state(tcp_socket_state_t::TimeWait);
+                close_begin = clock_cur();
             }
-            else
+            break;
+
+        case tcp_socket_state_t::SynSent:
             {
-                iter++;
+                CriticalGuard cg2(s_tcp);
+                // client socket mid-connect - may need to handle ACKs
+                closing_sockets.insert(std::static_pointer_cast<TCPSocket>(shared_from_this()));
+                change_state(tcp_socket_state_t::TimeWait);
+                close_begin = clock_cur();
             }
-        }
+            break;
+
+        case tcp_socket_state_t::Established:
+            // need to send fin, and await fin/ack
+            net_tcp_send_empty_msg(remote_addr(), remote_port(),
+                my_seq_start + n_data_sent,
+                0,
+                local_addr(), local_port(), FLAG_FIN, 0);
+            n_data_sent++;
+            change_state(tcp_socket_state_t::FinWait1);
+
+            // This is possibly called from a ~SocketFile destructor, which means the
+            //  Socket is likely to be dereferenced next.  Save this socket somewhere
+            //  so it does not immediately get deleted.
+            {
+                CriticalGuard cg2(s_tcp);
+                closing_sockets.insert(std::static_pointer_cast<TCPSocket>(shared_from_this()));
+            }
+            close_begin = clock_cur();
+            break;
+
+        case tcp_socket_state_t::CloseWait:
+            // need to send fin, and await ack
+            net_tcp_send_empty_msg(remote_addr(), remote_port(),
+                my_seq_start + n_data_sent,
+                0,
+                local_addr(), local_port(), FLAG_FIN, 0);
+            n_data_sent++;
+            change_state(tcp_socket_state_t::LastAck);
+
+            // This is possibly called from a ~SocketFile destructor, which means the
+            //  Socket is likely to be dereferenced next.  Save this socket somewhere
+            //  so it does not immediately get deleted.
+            {
+                CriticalGuard cg2(s_tcp);
+                closing_sockets.insert(std::static_pointer_cast<TCPSocket>(shared_from_this()));
+            }
+            close_begin = clock_cur();
+            break;
+
+        /* The below are all mid-closing */
+        case tcp_socket_state_t::FinWait1:
+        case tcp_socket_state_t::FinWait2:
+        case tcp_socket_state_t::Closing:
+        case tcp_socket_state_t::LastAck:
+        case tcp_socket_state_t::TimeWait:
+            break;
+
+        /* Nothing if already closed */
+        case tcp_socket_state_t::Closed:
+            break;
     }
 
     return ret;
@@ -558,79 +556,56 @@ int TCPSocket::BindAsync(const sockaddr *addr, socklen_t addrlen, int *_errno)
         *_errno = EINVAL;
         return -1;
     }
-
-    auto saddr = *reinterpret_cast<const sockaddr_in *>(addr);
-    port = saddr.sin_port;
-
-    if(saddr.sin_family != AF_INET)
+    if(addr->sa_family != AF_INET)
     {
         *_errno = EINVAL;
         return -1;
     }
 
+    CriticalGuard cg(sl);
+    if(_state != tcp_socket_state_t::Unbound)
     {
-        CriticalGuard cg(s_tcp);
-
-        // first check the IPADDR_ANY address is not bound for this port
-        if(saddr.sin_addr.s_addr)
-        {
-            sockaddr_in any_addr = saddr;
-            any_addr.sin_addr.s_addr = 0;
-            auto iter_any = bound_tcp_sockets.find(any_addr);
-            if(iter_any != bound_tcp_sockets.end() && iter_any->second.lock())
-            {
-                *_errno = EADDRINUSE;
-                klog("tcp: cannot bind: IPADDR_ANY bound for %u\n", ntohs(saddr.sin_port));
-                return -1;
-            }
-        }
-        auto iter = bound_tcp_sockets.find(saddr);
-        if(iter != bound_tcp_sockets.end() && iter->second.lock())
-        {
-            // already bound
-            // TODO: handle REUSEADDR/REUSEPORT
-            klog("tcp: cannot bind: already bound %s:%u\n", IP4Addr(saddr.sin_addr.s_addr).ToString().c_str(),
-                ntohs(saddr.sin_port));
-            *_errno = EADDRINUSE;
-            return -1;
-        }
-
-        auto p = GetCurrentProcessForCore();
-        klog("tcp: bound %s:%u, process %s\n", IP4Addr(saddr.sin_addr.s_addr).ToString().c_str(),
-            ntohs(saddr.sin_port), p ? p->name.c_str() : "UNKNOWN PROCESS");
-
-        state = Closed;
-        bound_tcp_sockets[saddr] = std::static_pointer_cast<TCPSocket>(shared_from_this());
-        bound_addr = saddr.sin_addr.s_addr;
-
-        return 0;
+        *_errno = EINVAL;
+        klog("net: tcp: attempt to bind a socket that is already bound\n");
+        return -1;
     }
+    auto saddr = sockaddr_as<sockaddr_in>(*addr);
+
+    local_port() = saddr.sin_port;
+    local_addr() = saddr.sin_addr.s_addr;
+
+    auto bindret = net_socket_bind(bound_addr, shared_from_this());
+    if(bindret != NET_OK)
+    {
+        local_port() = 0;
+        local_addr() = 0U;
+        *_errno = EADDRINUSE;
+        klog("net: tcp: bind() address in use\n");
+        return -1;
+    }
+
+    auto p = GetCurrentProcessForCore();
+    klog("tcp: bound %s:%u, process %s\n", IP4Addr(saddr.sin_addr.s_addr).ToString().c_str(),
+        ntohs(saddr.sin_port), p ? p->name.c_str() : "UNKNOWN PROCESS");
+
+    change_state(tcp_socket_state_t::Bound);
+    return NET_OK;
 }
 
 int TCPSocket::ListenAsync(int backlog, int *_errno)
 {
-    sockaddr_in saddr;
+    CriticalGuard cg(sl);
 
+    if(_state != Bound)
     {
-        CriticalGuard cg(sl);
-
-        if(state != Closed)
-        {
-            // TODO: try binding an ephemereal port first
-            *_errno = EADDRINUSE;
-            return -1;
-        }
-
-        state = Listen;
-        saddr.sin_family = AF_INET;
-        saddr.sin_addr.s_addr = bound_addr;
-        saddr.sin_port = port;
+        // TODO: try binding an ephemereal port first
+        *_errno = EADDRINUSE;
+        klog("net: tcp: attempt to listen() on unbound socket\n");
+        return -1;
     }
-    
-    {
-        CriticalGuard cg(s_tcp);
-        listening_sockets[saddr] = std::static_pointer_cast<TCPSocket>(shared_from_this());
-    }
+
+    change_state(Listen);
+    klog("net: tcp: listening on %s\n", sockaddr_ToString(local()).c_str());
 
     return NET_OK;
 }
@@ -640,10 +615,9 @@ int TCPSocket::PairConnectAccept(const pending_accept_req &req,
 {
     // This can be called either from the tcpip thread or the application thread
     // We have the spinlock in either case
-    int __errno;
+    int __errno = 0;
     int ret;
     auto p = ProcessList.Get(t->p).v;
-    sockaddr_pair sp;
     int fildes;
 
     // Create new socket
@@ -659,11 +633,11 @@ int TCPSocket::PairConnectAccept(const pending_accept_req &req,
     nsck->peer_seq_start = req.peer_seq_start;
     nsck->n_data_received = req.n_data_received;
     nsck->n_data_sent = req.n_data_sent;
-    nsck->bound_addr = bound_addr;
-    nsck->port = port;
-    nsck->state = Established;
-    nsck->peer_addr = req.from.sin_addr.s_addr;
-    nsck->peer_port = req.from.sin_port;
+    nsck->local_addr() = sockaddr_as<sockaddr_in>(req.to).sin_addr.s_addr;
+    nsck->local_port() = local_port();
+    nsck->change_state(Established);
+    nsck->remote_addr() = sockaddr_as<sockaddr_in>(req.from).sin_addr.s_addr;
+    nsck->remote_port() = sockaddr_as<sockaddr_in>(req.from).sin_port;
     nsck->ev_out.Signal();
 
     // Register with fildes
@@ -690,21 +664,26 @@ int TCPSocket::PairConnectAccept(const pending_accept_req &req,
     }
 
     // Register as a connected socket
-    sp.dest.sin_family = AF_INET;
-    sp.dest.sin_addr.s_addr = bound_addr;
-    sp.dest.sin_port = port;
-    sp.src = req.from;
+    ret = net_socket_connect(nsck->bound_addr, nsck);
+    if(ret != NET_OK)
     {
-        CriticalGuard cg(s_tcp);
-        connected_sockets[sp] = nsck;
+        // fail here
+        klog("net: tcp: PairConnectAccept: net_socket_connect failed\n");
+        CriticalGuard cg(p->open_files.sl);
+        p->open_files.f[fildes] = nullptr;
+        goto handle_fail;
     }
 
     // report who connected
     if(from && fromlen)
     {
         memcpy(from, &req.from, *fromlen);
-        *fromlen = sizeof(req.from);
+        *fromlen = sockaddr_len(req.from);
     }
+
+    klog("net: tcp: connection from remote %s to local %s\n",
+        sockaddr_ToString(remote()).c_str(),
+        sockaddr_ToString(local()).c_str());
 
     // return success
     if(is_async)
@@ -736,7 +715,7 @@ handle_fail:
 int TCPSocket::RecvFromAsync(SocketData *sd, int *_errno)
 {
     CriticalGuard cg(sl);
-    if(state != Established)
+    if(_state != Established)
     {
         *_errno = ENOTCONN;
         return -1;
@@ -756,7 +735,7 @@ int TCPSocket::RecvFromAsync(SocketData *sd, int *_errno)
     {
         net_msg msg;
         msg.msg_type = net_msg::net_msg_type::HandleWaitingReads;
-        msg.d = this;
+        msg.d = shared_from_this();
         net_queue_msg(msg);
         return -2;
     }
@@ -817,7 +796,7 @@ int TCPSocket::AcceptAsync(sockaddr *sockaddr, socklen_t *addrlen, int *_errno)
         return -1;
     }
 
-    if(state != Listen)
+    if(_state != Listen)
     {
         *_errno = EINVAL;
         return -1;
@@ -856,7 +835,7 @@ bool TCPSocket::SendToInt(const net_msg &m)
 
     auto &msg = std::get<net_msg::senddata_t>(m.d);
 
-    if(state != Established)
+    if(_state != Established)
     {
         msg.t->ss_p.ival1 = -1;
         msg.t->ss_p.ival2 = ENOTCONN;
@@ -874,8 +853,8 @@ bool TCPSocket::SendToInt(const net_msg &m)
             resend this packet later, store a copy of the pbuf headers as they stand i.e.
             prior to editing by the send function */
         auto pkt_copy = std::make_shared<PBuf>(*pkt);
-        auto sret = net_tcp_decorate_packet(pkt, peer_addr, peer_port,
-            bound_addr, port, seq_id, peer_seq_start + n_data_received, FLAG_ACK,
+        auto sret = net_tcp_decorate_packet(pkt, remote_addr(), remote_port(),
+            local_addr(), local_port(), seq_id, peer_seq_start + n_data_received, FLAG_ACK,
             nullptr, 0,  _FreeRecvBufSpace(), nullptr);
         if(sret)
         {
@@ -1024,69 +1003,140 @@ void net_tcp_handle_timeouts()
 {
     CriticalGuard cg(s_tcp);
 
-    for(auto &cs : connected_sockets)
+    for(auto siter = tcp_sockets.begin(); siter != tcp_sockets.end();)
     {
-        auto sck = cs.second.lock();
+        auto sck = (*siter).lock();
         if(!sck)
-            continue;
-        
-        if(sck->state != TCPSocket::Established)
-            continue;
-        
-        CriticalGuard cg2(sck->sl);
-        
-        auto iter = sck->sent_packets.begin();
-        auto now = clock_cur_ms();
-        while(iter != sck->sent_packets.end())
         {
-            auto &sp = iter->second;
+            siter = tcp_sockets.erase(siter);
+            continue;
+        }
+        
+        if(sck->_state == TCPSocket::Established ||
+            sck->_state == TCPSocket::FinWait1 ||
+            sck->_state == TCPSocket::FinWait2 ||
+            sck->_state == TCPSocket::CloseWait ||
+            sck->_state == TCPSocket::LastAck)
+        {
+            // handle sent packets that have timed out        
+            CriticalGuard cg2(sck->sl);
             
-            auto tout_at = calc_timeout(sp.ms, sp.ntimeouts);
-            if(now > tout_at)
+            auto iter = sck->sent_packets.begin();
+            auto now = clock_cur_ms();
+            while(iter != sck->sent_packets.end())
             {
-                if(sp.ntimeouts < 10)
+                auto &sp = iter->second;
+                
+                auto tout_at = calc_timeout(sp.ms, sp.ntimeouts);
+                if(now > tout_at)
                 {
-                    // resend packet
-                    //klog("net: tcp: resent packet %u len %u\n", sp.seq_id, sp.buf->GetSize());
+                    if(sp.ntimeouts < 10)
+                    {
+                        // resend packet
+                        //klog("net: tcp: resent packet %u len %u\n", sp.seq_id, sp.buf->GetSize());
 
-                    net_tcp_decorate_packet(sp.buf,
-                        sp.sck->peer_addr, sp.sck->peer_port,
-                        sp.sck->bound_addr, sp.sck->port,
-                        sp.seq_id, sp.sck->peer_seq_start + sp.sck->n_data_received,
-                        FLAG_ACK, nullptr, 0, sck->_FreeRecvBufSpace());
-                    sp.ntimeouts++;
+                        net_tcp_decorate_packet(sp.buf,
+                            sp.sck->remote_addr(), sp.sck->remote_port(),
+                            sp.sck->local_addr(), sp.sck->local_port(),
+                            sp.seq_id, sp.sck->peer_seq_start + sp.sck->n_data_received,
+                            FLAG_ACK, nullptr, 0, sck->_FreeRecvBufSpace());
+                        sp.ntimeouts++;
+                    }
+                    else
+                    {
+                        // fail and close socket
+                        sck->handle_closed(false);
+                        iter = sck->sent_packets.erase(iter);
+                        continue;
+                    }
+                }
+
+                iter++;
+            }
+
+            // handle deleting out of order packets which have timed out
+            auto iter2 = sck->out_of_order_packets.begin();
+            while(iter2 != sck->out_of_order_packets.end())
+            {
+                auto &ooo = iter2->second;
+                if(now > (ooo.ms + 5000))
+                {
+                    //klog("net: tcp: deleting stored ooo packet with seq_id %u due to timeout\n",
+                    //    iter2->first - sck->peer_seq_start);
+                    iter2 = sck->out_of_order_packets.erase(iter2);
                 }
                 else
                 {
-                    // fail and close socket
-                    sck->handle_closed(false);
-                    iter = sck->sent_packets.erase(iter);
-                    continue;
+                    iter2++;
                 }
             }
-
-            iter++;
         }
-
-        auto iter2 = sck->out_of_order_packets.begin();
-        while(iter2 != sck->out_of_order_packets.end())
+        else if(kernel_time_is_valid(sck->close_begin) &&
+            clock_cur() >= (sck->close_begin + kernel_time_from_ms(30000)))
         {
-            auto &ooo = iter2->second;
-            if(now > (ooo.ms + 5000))
+            // socket has failed 3/4 way close handshake - delete it
+            net_socket_disconnect(sck->bound_addr, sck);
+            net_socket_unbind(sck->bound_addr, sck);
+
+            auto csiter = closing_sockets.find(sck);
+            if(csiter != closing_sockets.end())
             {
-                //klog("net: tcp: deleting stored ooo packet with seq_id %u due to timeout\n",
-                //    iter2->first - sck->peer_seq_start);
-                iter2 = sck->out_of_order_packets.erase(iter2);
-            }
-            else
-            {
-                iter2++;
+                closing_sockets.erase(csiter);
             }
         }
+
+        siter++;
     }
 }
 
 std::shared_ptr<TCPSocket> TCPSocket::MakeSocket()
 {
-    return std::shared_ptr<TCPSocket>(new TCPSocket());
+    CriticalGuard cg(s_tcp);
+    auto ret = std::shared_ptr<TCPSocket>(new TCPSocket());
+    if(ret)
+        tcp_sockets.insert(ret);
+    return ret;
+}
+
+static const char *state_name(TCPSocket::tcp_socket_state_t s)
+{
+    switch(s)
+    {
+        case TCPSocket::tcp_socket_state_t::Unbound:
+            return "Unbound";
+        case TCPSocket::tcp_socket_state_t::Bound:
+            return "Bound";
+        case TCPSocket::tcp_socket_state_t::Listen:
+            return "Listen";
+        case TCPSocket::tcp_socket_state_t::SynSent:
+            return "SynSent";
+        case TCPSocket::tcp_socket_state_t::SynReceived:
+            return "SynReceived";
+        case TCPSocket::tcp_socket_state_t::Established:
+            return "Established";
+        case TCPSocket::tcp_socket_state_t::FinWait1:
+            return "FinWait1";
+        case TCPSocket::tcp_socket_state_t::FinWait2:
+            return "FinWait2";
+        case TCPSocket::tcp_socket_state_t::CloseWait:
+            return "CloseWait";
+        case TCPSocket::tcp_socket_state_t::Closing:
+            return "Closing";
+        case TCPSocket::tcp_socket_state_t::LastAck:
+            return "LastAck";
+        case TCPSocket::tcp_socket_state_t::TimeWait:
+            return "TimeWait";
+        case TCPSocket::tcp_socket_state_t::Closed:
+            return "Closed";
+
+        default:
+            return "UNKNOWN STATE";
+    }
+}
+
+TCPSocket::tcp_socket_state_t TCPSocket::change_state(tcp_socket_state_t new_state)
+{
+    klog("net: tcp: state %s -> %s\n", state_name(_state), state_name(new_state));
+    _state = new_state;
+    return _state;
 }
