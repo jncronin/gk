@@ -384,6 +384,7 @@ int vmem_unmap_int(uintptr_t vaddr, uintptr_t len, uintptr_t ttbr, uintptr_t act
                     /* Ensure the ~Process() dtor cannot get called between Pmem.release and 
                         removal from owned_pages */
                     PProcess p;
+                    ThreadDeletionPreventionGuard tdpg;
                     if(act_vaddr < UH_START)
                     {
                         p = GetCurrentPProcessForCore();
