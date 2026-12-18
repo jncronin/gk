@@ -32,6 +32,7 @@ void *cleanup_thread(void *)
                 auto pproc = ProcessList.Get(msg.id).v;
                 if(pproc)
                 {
+                    klog("cleanup: proc: %s begin cleanup\n", pproc->name.c_str());
                     while(true)
                     {
                         std::vector<id_t> proc_threads;
@@ -40,6 +41,9 @@ void *cleanup_thread(void *)
                             CriticalGuard cg(pproc->sl);
                             proc_threads = pproc->threads;
                         }
+
+                        klog("cleanup: proc: %s has %zu remaining threads\n", pproc->name.c_str(),
+                            proc_threads.size());
 
                         if(proc_threads.empty())
                         {
@@ -61,18 +65,31 @@ void *cleanup_thread(void *)
                                     if(sched.current_thread[ccore] == ct.v || sched.next_thread[ccore] == ct.v)
                                     {
                                         is_running = true;
+                                        klog("cleanup: proc %s thread %d still running on core %u\n",
+                                            pproc->name.c_str(), ct.v->id, ccore);
                                         break;
                                     }
                                 }
                                 if(ct.v->delete_guards == 0 && !is_running)
                                 {
                                     has_finished = true;
-                                }                                
+                                }
+                                if(ct.v->delete_guards)
+                                {
+                                    klog("cleanup: proc %s thread %d (%p) still has delete guards\n",
+                                        pproc->name.c_str(), ct.v->id, ct.v.get());
+                                    // let all threads with delete guards run to exit of the guard
+                                    ct.v->blocking.unblock();
+                                }
                             }
                             else
                             {
                                 has_finished = true;
                             }
+
+                            klog("cleanup: proc %s thread %d (%s) is %s\n",
+                                pproc->name.c_str(), ct.v->id, ct.v->name.c_str(),
+                                has_finished ? "finished" : "still running");
 
                             if(has_finished)
                             {
@@ -96,6 +113,8 @@ void *cleanup_thread(void *)
                         }
                     }
                 }
+                klog("cleanup: proc %s cleanup complete\n", pproc->name.c_str());
+                pproc = nullptr;
                 ProcessList.Release(msg.id);
             }
         }
