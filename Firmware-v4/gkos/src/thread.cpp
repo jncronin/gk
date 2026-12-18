@@ -333,6 +333,7 @@ extern "C" void thread_save_lr(uint64_t elr_el1)
 
 ThreadDeletionPreventionGuard::ThreadDeletionPreventionGuard()
 {
+    is_valid = true;
     auto t = GetCurrentThreadForCore();
     CriticalGuard cg(t->sl);
     t->delete_guards++;
@@ -340,15 +341,32 @@ ThreadDeletionPreventionGuard::ThreadDeletionPreventionGuard()
 
 ThreadDeletionPreventionGuard::~ThreadDeletionPreventionGuard()
 {
-    auto t = GetCurrentThreadForCore();
-    CriticalGuard cg(t->sl);
-    t->delete_guards--;
-
-    if(t->for_deletion && !t->delete_guards)
+    if(is_valid)
     {
-        auto retval = t->delayed_retval;
-        cg.unlock();
+        auto t = GetCurrentThreadForCore();
+        CriticalGuard cg(t->sl);
+        t->delete_guards--;
 
-        Thread::Kill(t->id, retval);
+        if(t->for_deletion && !t->delete_guards)
+        {
+            auto retval = t->delayed_retval;
+            cg.unlock();
+
+            Thread::Kill(t->id, retval);
+        }
     }
+}
+
+ThreadDeletionPreventionGuard::ThreadDeletionPreventionGuard(ThreadDeletionPreventionGuard &&other)
+{
+    other.is_valid = false;
+}
+
+ThreadDeletionPreventionGuard &ThreadDeletionPreventionGuard::operator=(ThreadDeletionPreventionGuard &&other)
+{
+    if(this != &other)
+    {
+        other.is_valid = false;
+    }
+    return *this;
 }

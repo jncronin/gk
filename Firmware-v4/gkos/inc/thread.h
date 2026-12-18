@@ -166,11 +166,17 @@ class ThreadPrivilegeEscalationGuard
 /* Prevents the current thread from being deleted during its lifetime, handles deletion */
 class ThreadDeletionPreventionGuard
 {
+    private:
+        bool is_valid;
+
     public:
         ThreadDeletionPreventionGuard();
         ~ThreadDeletionPreventionGuard();
 
         ThreadDeletionPreventionGuard(const ThreadDeletionPreventionGuard &) = delete;
+        ThreadDeletionPreventionGuard(ThreadDeletionPreventionGuard &&);
+        ThreadDeletionPreventionGuard &operator=(const ThreadDeletionPreventionGuard &) = delete;
+        ThreadDeletionPreventionGuard &operator=(ThreadDeletionPreventionGuard &&);
 };
 
 #endif
