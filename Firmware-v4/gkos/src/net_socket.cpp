@@ -266,7 +266,11 @@ int net_deferred_return(int retval, int *_errno)
     if(retval == -2)
     {
         auto t = GetCurrentThreadForCore();
-        while(!t->ss.Wait(SimpleSignal::Set, 0U));
+        while(!t->ss.Wait(SimpleSignal::Set, 0U))
+        {
+            if(t->for_deletion)
+                return -1;
+        }
         if(t->ss_p.ival1 != 0)
         {
             if(_errno)

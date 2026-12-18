@@ -87,6 +87,8 @@ uint32_t SimpleSignal::Wait(SignalOperation op, uint32_t vop, kernel_time tout)
             return sv;
         else if(kernel_time_is_valid(tout) && clock_cur() >= tout)
             return 0;
+        else if(GetCurrentThreadForCore()->for_deletion)
+            return 0;
     }
 }
 
