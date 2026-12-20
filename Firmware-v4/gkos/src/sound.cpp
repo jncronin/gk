@@ -714,6 +714,8 @@ int syscall_audiowaitfree(int *_errno)
         if(!buf_has_space)
         {
             ac.waiting_threads.Wait();
+            if(GetCurrentThreadForCore()->for_deletion)
+                return -1;
         }
     } while(!buf_has_space);
     
