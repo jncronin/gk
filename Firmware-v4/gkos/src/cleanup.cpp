@@ -111,6 +111,12 @@ void *cleanup_thread(void *)
                                 }
                             }
                         }
+
+                        if(proc_threads.size() > finished_threads.size())
+                        {
+                            // let the unfinished threads run
+                            Yield();
+                        }
                     }
                 }
                 klog("cleanup: proc %s cleanup complete\n", pproc->name.c_str());
