@@ -682,8 +682,8 @@ int TCPSocket::PairConnectAccept(const pending_accept_req &req,
     }
 
     klog("net: tcp: connection from remote %s to local %s\n",
-        sockaddr_ToString(remote()).c_str(),
-        sockaddr_ToString(local()).c_str());
+        sockaddr_ToString(nsck->remote()).c_str(),
+        sockaddr_ToString(nsck->local()).c_str());
 
     // return success
     if(is_async)
