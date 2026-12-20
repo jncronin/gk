@@ -429,6 +429,7 @@ Process::~Process()
     owned_mutexes.clear();
     owned_rwlocks.clear();
     owned_semaphores.clear();
+    owned_barriers.clear();
 }
 
 extern PMemBlock process_kernel_info_page;

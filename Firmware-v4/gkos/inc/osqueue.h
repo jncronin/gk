@@ -208,6 +208,8 @@ template <typename T> class BaseQueue
                         waiting_threads.insert(t->id);
                         t->blocking.block(this, timeout);
                         Yield();
+                        if(t->for_deletion)
+                            return false;
                     }
                     else
                     {

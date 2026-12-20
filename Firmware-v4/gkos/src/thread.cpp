@@ -267,16 +267,25 @@ int Thread::Kill(id_t id, void *retval)
     }
 
     ThreadList._setexitcode(id, retval);
-    cg.unlock();
-    
+
+    cg.unlockone(0);
+
     CleanupQueue.Push(cleanup_message { .is_thread = true, .id = id });
     sched.Unschedule(pt);
 
-    if(pt.get() == GetCurrentThreadForCore())
+    // Ensure pt is released before switching from this thread
+    bool is_us = pt.get() == GetCurrentThreadForCore();
+    pt.reset();
+
+    if(is_us)
     {
         Yield();
     }
 
+    klog("thread: kill %u complete\n", id);
+
+    cg.unlock();
+    
     return 0;
 }
 

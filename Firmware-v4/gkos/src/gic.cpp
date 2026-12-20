@@ -44,8 +44,8 @@ void LTDC_IRQHandler();
 
 void gic_irq_handler(uint32_t iar, exception_regs *regs, uint64_t elr_el1)
 {
+    ThreadDeletionPreventionGuard tdpg;
     auto irq_no = iar & 0x3ff;
-    bool do_switch = false;
 
     switch(irq_no)
     {
@@ -92,11 +92,6 @@ void gic_irq_handler(uint32_t iar, exception_regs *regs, uint64_t elr_el1)
     // EOI
     *(volatile uint32_t *)(GIC_INTERFACE_BASE + eoi_offset) = iar;
     __asm__ volatile("dmb st\n" ::: "memory");
-
-    if(do_switch)
-    {
-        __asm__ volatile("svc #1\n" ::: "memory");
-    }
 }
 
 int gic_set_handler(unsigned int irq_no, gic_irqhandler_t handler, void *opaque)

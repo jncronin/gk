@@ -24,6 +24,7 @@ void *cleanup_thread(void *)
         {
             if(msg.is_thread)
             {
+                klog("cleanup: thread: %d begin cleanup\n", msg.id);
                 ThreadList.Release(msg.id);
             }
             else
@@ -81,15 +82,15 @@ void *cleanup_thread(void *)
                                     // let all threads with delete guards run to exit of the guard
                                     ct.v->blocking.unblock();
                                 }
+
+                                klog("cleanup: proc %s thread %d (%s) is %s\n",
+                                    pproc->name.c_str(), ct.v->id, ct.v->name.c_str(),
+                                    has_finished ? "finished" : "still running");
                             }
                             else
                             {
                                 has_finished = true;
                             }
-
-                            klog("cleanup: proc %s thread %d (%s) is %s\n",
-                                pproc->name.c_str(), ct.v->id, ct.v->name.c_str(),
-                                has_finished ? "finished" : "still running");
 
                             if(has_finished)
                             {
@@ -115,7 +116,8 @@ void *cleanup_thread(void *)
                         if(proc_threads.size() > finished_threads.size())
                         {
                             // let the unfinished threads run
-                            Yield();
+                            //Yield();
+                            Block(clock_cur() + kernel_time_from_ms(1000));
                         }
                     }
                 }

@@ -129,7 +129,7 @@ int EventWaiter::_Signal(PFile f, unsigned int ev_type, uint64_t opaque_user_dat
     }
     waiting_threads.clear();
     
-    cg.unlock();
+    cg.unlockone(0);    // unlock but don't re-enable interrupts yet
     for(auto ttw : threads_to_wake)
     {
         ttw->blocking.unblock();

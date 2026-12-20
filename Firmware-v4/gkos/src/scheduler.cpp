@@ -397,6 +397,8 @@ void Scheduler::Unschedule(PThread t)
             if(*iter == t)
             {
                 iter = v.erase(iter);
+                klog("scheduler: remove %u (%s) from tlist[%d]\n",
+                    t->id, t->name.c_str(), i);
             }
             else
             {
@@ -411,6 +413,8 @@ void Scheduler::Unschedule(PThread t)
         {
             if(golden_thread[i].get() == t.get())
             {
+                klog("scheduler: remove %u (%s) from golden thread[%d]\n",
+                    t->id, t->name.c_str(), i);
                 golden_thread[i].reset();
             }
         }
