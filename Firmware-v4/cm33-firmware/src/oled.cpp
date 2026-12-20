@@ -94,7 +94,7 @@ static int oled_reset()
     {
         klog("oled: PCAL6426 not responding: %d\n", i2cret);
         UninterruptibleGuard ug;
-        dk.sr &= ~(CM33_DK_SR_OLED_AVAILABLE | CM33_DK_SR_OLED_AVAILABLE);
+        dk.sr &= ~(CM33_DK_SR_OLED_AVAILABLE | CM33_DK_SR_OLED_ENABLED);
         return -1;
     }
 
@@ -105,7 +105,7 @@ static int oled_reset()
     {
         klog("oled: PCAL6426 not responding");
         UninterruptibleGuard ug;
-        dk.sr &= ~(CM33_DK_SR_OLED_AVAILABLE | CM33_DK_SR_OLED_AVAILABLE);
+        dk.sr &= ~(CM33_DK_SR_OLED_AVAILABLE | CM33_DK_SR_OLED_ENABLED);
         return -1;
     }
     vTaskDelay(pdMS_TO_TICKS(10));
