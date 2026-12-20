@@ -116,8 +116,8 @@ void *cleanup_thread(void *)
                         if(proc_threads.size() > finished_threads.size())
                         {
                             // let the unfinished threads run
-                            //Yield();
-                            Block(clock_cur() + kernel_time_from_ms(1000));
+                            Yield();
+                            //Block(clock_cur() + kernel_time_from_ms(1000));
                         }
                     }
                 }
