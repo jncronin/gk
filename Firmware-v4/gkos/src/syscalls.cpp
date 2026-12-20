@@ -57,6 +57,8 @@ std::vector<std::pair<size_t, size_t>> syscalls_get_count()
 
 void SyscallHandler(syscall_no sno, void *r1, void *r2, void *r3, uintptr_t lr, exception_regs *regs)
 {
+    ThreadDeletionPreventionGuard big_tdpg;
+
 #if DEBUG_SYSCALLS
     void *dr1 = r1;
     void *dr2 = r2;
