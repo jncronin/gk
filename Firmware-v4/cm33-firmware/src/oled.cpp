@@ -255,6 +255,40 @@ static int oled_write_screen(unsigned int scr_id, const void *scr_data, bool ena
     return 0;
 }
 
+static int _oled_scr_enable(unsigned int scr_id, bool enable)
+{
+    auto &i2c1 = i2c(1);
+
+    auto i2cmsg = 1u << scr_id;
+    auto i2cret = i2c1.Write(0x70, &i2cmsg, 1);
+    if(i2cret != 1)
+    {
+        klog("oled: TCA9546A not responding: %d\n", i2cret);
+        oleds_available = 0;
+        oled_nres(0);
+        UninterruptibleGuard ug;
+        dk.sr &= ~(CM33_DK_SR_OLED_AVAILABLE | CM33_DK_SR_OLED_AVAILABLE);
+        return -2;
+    }
+
+    if(enable)
+    {
+        return (i2c1.Write(0x3c, ch1115_on, sizeof(ch1115_on)) == sizeof(ch1115_on)) ? 0 : -1;
+    }
+    else
+    {
+        return (i2c1.Write(0x3c, ch1115_off, sizeof(ch1115_off)) == sizeof(ch1115_off)) ? 0 : -1;
+    }
+}
+
+int oled_scr_enable(unsigned int scr_id, bool enable)
+{
+    xSemaphoreTake(m_i2c1, portMAX_DELAY);
+    auto ret = _oled_scr_enable(scr_id, enable);
+    xSemaphoreGive(m_i2c1);
+    return ret;
+}
+
 void oled_task(void *)
 {
     /* First check for presence of oleds then power down */
@@ -291,18 +325,42 @@ int oled_enable_int(int en)
         scrs_to_enable = oleds_available | dk.oleds_to_enable;
     }
 
+    // display off all screens - all with mutex so it appears instantaneous
+    xSemaphoreTake(m_i2c1, portMAX_DELAY);
+    for(auto i = 0u; i < 8u; i++)
+    {
+        if(!(oleds_available & (1u << i)))
+        {
+            continue;
+        }
+        _oled_scr_enable(i, false);
+    }
+    xSemaphoreGive(m_i2c1);
+
     int nsuccess = 0;
     for(auto i = 0u; i < 8u; i++)
     {
         if(!(scrs_to_enable & (1u << i)))
             continue;
-        if(oled_write_screen(i, (const void *)dk.oled_img[i]) == 0)
-            nsuccess++;
+        if(oled_write_screen(i, (const void *)dk.oled_img[i], false) == 0)
+            nsuccess |= (1u << i);
     }
+
+    // display on all enabled screens - all with mutex so it appears instantaneous
+    xSemaphoreTake(m_i2c1, portMAX_DELAY);
+    for(auto i = 0u; i < 8u; i++)
+    {
+        if(!(nsuccess & (1 << i)))
+        {
+            continue;
+        }
+        _oled_scr_enable(i, true);
+    }
+    xSemaphoreGive(m_i2c1);
 
     {
         UninterruptibleGuard ug;
-        if(nsuccess)
+        if(nsuccess > 0)
             dk.sr |= CM33_DK_SR_OLED_ENABLED;
         else
             dk.sr &= ~CM33_DK_SR_OLED_ENABLED;
