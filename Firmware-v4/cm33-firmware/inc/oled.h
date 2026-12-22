@@ -3,6 +3,6 @@
 
 void init_oled();
 int oled_enable(int en);
-
+int oled_scr_enable(unsigned int scr_id, bool enable);
 
 #endif
