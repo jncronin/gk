@@ -40,11 +40,18 @@ void *init_thread(void *)
         persistent[PERSISTENT_ID_REBOOT_FLAGS] = 0;
     }
 
+    // If no boot device set it up now
+    if(!sd_dev)
+    {
+        sd_dev = sd_create();
+    }
+
     // Set up a cache on the SD card / virtio device
     if(!sd_dev || sd_dev->block_count() == 0)
     {
         klog("PANIC: no SD device found\n");
         screen_set_background_colour(0xff0000);
+        return nullptr;
     }
     root_dev = sdcache_create(sd_dev);
 

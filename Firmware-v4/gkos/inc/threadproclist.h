@@ -4,6 +4,8 @@
 #include "osspinlock.h"
 #include <memory>
 #include <map>
+#include <ranges>
+#include <vector>
 #include "ostypes.h"
 
 class Thread;
@@ -120,6 +122,18 @@ template <class T> class IDList
             auto val = iter->second;
             this->list.erase(iter);
             cg.unlock();
+        }
+
+        std::vector<id_t> _All()
+        {
+            auto keys = std::views::keys(this->list);
+            return std::vector<id_t>(keys.begin(), keys.end());
+        }
+
+        std::vector<id_t> All()
+        {
+            CriticalGuard cg(this->sl);
+            return _All();
         }
 };
 

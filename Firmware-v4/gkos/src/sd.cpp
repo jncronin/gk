@@ -338,3 +338,37 @@ uint64_t sd_get_size()
     }
     return sdmmc[0].get_size();
 }
+
+class SDDevice : public BlockDevice
+{
+    public:
+        std::string name()
+        {
+            return "sd";
+        }
+
+        size_t block_size()
+        {
+            return 512U;
+        }
+
+        size_t block_count()
+        {
+            return sd_get_size() / block_size();
+        }
+
+        bool ready()
+        {
+            return sd_get_ready();
+        }
+
+        int transfer(size_t block_start, size_t block_count, void *mem_address, bool is_read)
+        {
+            return sd_perform_transfer(block_start, block_count, mem_address, is_read);
+        }
+};
+
+std::shared_ptr<BlockDevice> sd_create()
+{
+    return std::make_shared<SDDevice>();
+}

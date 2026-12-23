@@ -416,6 +416,7 @@ void Scheduler::Unschedule(PThread t)
                 klog("scheduler: remove %u (%s) from golden thread[%d]\n",
                     t->id, t->name.c_str(), i);
                 golden_thread[i].reset();
+                t->is_golden = false;
             }
         }
     }
@@ -488,6 +489,7 @@ void Scheduler::SetNextThread(uint32_t ncore, Thread *t)
         auto now = clock_cur_us();
         auto cur_thread_time = now - timeslice_start[ncore].exchange(now);
         current_thread[ncore]->thread_time_us += cur_thread_time;
+        current_thread[ncore]->thread_time_us_current_quantum += cur_thread_time;
         auto is_idle = current_thread[ncore]->is_idle_thread;
 
         if(is_idle)
@@ -593,6 +595,7 @@ void Scheduler::SetGoldenThread(PThread t)
             if(golden_thread[i].get() == nullptr)
             {
                 golden_thread[i] = t;
+                t->is_golden = true;
                 return;
             }
         }
@@ -603,7 +606,9 @@ void Scheduler::SetGoldenThread(PThread t)
     {
         if(golden_thread[i].get())
         {
+            golden_thread[i]->is_golden = false;
             golden_thread[i] = t;
+            t->is_golden = true;
             return;
         }
     }

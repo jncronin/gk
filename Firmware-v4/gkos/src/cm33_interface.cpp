@@ -304,19 +304,28 @@ static void *cm33_manager_thread(void *)
     bool is_init = false;
     reset_cm33();
 
+    int nattempts = 0;
+
     while(true)
     {
         if(!is_init)
         {
-            if(cm33_event.Wait(SimpleSignal::Set, 0, clock_cur() + kernel_time_from_ms(100)))
+            // variable backoff
+            auto cm33_timeout = 100u * nattempts * nattempts;
+            if(cm33_timeout >= 30000u)
+                cm33_timeout = 30000u;
+            
+            if(cm33_event.Wait(SimpleSignal::Set, 0, clock_cur() + kernel_time_from_ms(cm33_timeout)))
             {
                 if(dk->sr & CM33_DK_SR_READY)
                 {
                     is_init = true;
+                    nattempts = 0;
                     klog("cm33: status %x\n", dk->sr);
                 }
                 else if(dk->sr & CM33_DK_SR_FAIL)
                 {
+                    nattempts++;
                     klog("cm33: FAIL: %08x %08x %08x %08x\n",
                         dk->fail[0], dk->fail[1], dk->fail[2], dk->fail[3]);
                 }
@@ -327,6 +336,7 @@ static void *cm33_manager_thread(void *)
             }
             else
             {
+                nattempts++;
                 klog("cm33: did not reset, trying again\n");
                 reset_cm33();
                 continue;

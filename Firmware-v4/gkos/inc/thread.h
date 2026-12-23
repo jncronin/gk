@@ -64,6 +64,7 @@ class Thread
         id_t p;
         std::string name;
         id_t id;
+        bool is_golden = false;
 
         // keep track of requests for deletion and any guards against this
         bool for_deletion = false;
@@ -107,6 +108,7 @@ class Thread
         /* system times */
         bool is_idle_thread = false;
         std::atomic<uint64_t> thread_time_us = 0;
+        std::atomic<uint64_t> thread_time_us_current_quantum = 0;   // resettable - used for load statistics
 
         typedef void *(*threadstart_t)(void *p);
         static std::shared_ptr<Thread> Create(const std::string &name,
