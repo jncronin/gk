@@ -193,7 +193,7 @@ utils_target_print_size(${PROJECT_NAME})
 add_custom_target(gkos-hex
     ALL
     COMMAND
-        ${CMAKE_STRIP} -S -o ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.strip.elf
+        ${CMAKE_STRIP} -s -o ${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}.strip.elf
             $<TARGET_FILE:${PROJECT_NAME}>
     COMMAND
         ${CMAKE_OBJCOPY} -I binary -O elf64-littleaarch64 --change-addresses 0x60060000
