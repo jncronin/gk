@@ -17,6 +17,7 @@
 #include "sd.h"
 #include "mbr.h"
 #include "klog_file.h"
+#include "threadstats.h"
 
 PProcess p_gksupervisor;
 id_t pid_gksupervisor;
@@ -141,6 +142,8 @@ void *init_thread(void *)
         }
     }
 #endif
+
+    init_threadstats();
 
     // start gksupervisor
     auto proc_fd = OpenFile("/gksupervisor-0.1.1-gk/bin/gksupervisor", O_RDONLY, 0, &errno);
