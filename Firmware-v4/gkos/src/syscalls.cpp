@@ -582,6 +582,7 @@ void SyscallHandler(syscall_no sno, void *r1, void *r2, void *r3, uintptr_t lr, 
             {
                 auto tout = clock_cur() + kernel_time_from_ms(*reinterpret_cast<unsigned int *>(r2));
                 auto curt = GetCurrentThreadForCore();
+                if(!curt->is_golden)
                 {
                     curt->blocking.block(tout);
                     *reinterpret_cast<int *>(r1) = 0;
@@ -594,6 +595,7 @@ void SyscallHandler(syscall_no sno, void *r1, void *r2, void *r3, uintptr_t lr, 
             {
                 auto tout = clock_cur() + kernel_time_from_us(*reinterpret_cast<uint64_t *>(r2));
                 auto curt = GetCurrentThreadForCore();
+                if(!curt->is_golden)
                 {
                     curt->blocking.block(tout);
                     *reinterpret_cast<int *>(r1) = 0;
