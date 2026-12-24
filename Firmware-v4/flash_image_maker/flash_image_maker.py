@@ -65,6 +65,15 @@ with open(args.output_file, "wb") as f:
 
 # for actual cm33 - remove ,cm33_proxy=on (leave proxy on for better debugging)
 
+# for profiling with github.com/qualcomm/qemu-profiler: -plugin ~/qemu-profiler/target/release/libtcg_prof_6.so,tier=calls,output=profile.pgo
+
+# for cgsort hot edges:
+#  target/release/tcg-prof-convert cgsort --input ~/src/qemu/profile.pgo -b ~/src/gk-repo/22_doom/chocolatedoom/build-gkrepo/src/chocolate-doom -o cgsort-doom.txt
+
+# for call graphs:
+#  target/release/tcg-prof-convert autofdo --input ~/src/qemu/profile.pgo -b ~/src/gk-repo/22_doom/chocolatedoom/build-gkrepo/src/chocolate-doom -o autofdo-doom.txt
+#  llvm-profgen --unsymbolized-profile=autofdo-doom.txt --binary=/home/jncronin/src/gk-repo/22_doom/chocolatedoom/build-gkrepo/src/chocolate-doom --format=text -o prof-doom.txt
+
 # for mounting qcow2
 # sudo modprobe nbd max_part=8
 #  sudo qemu-nbd --connect=/dev/nbd0 ~/sd.qcow2 && sleep 0.2 && sudo mount -t vfat /dev/nbd0p1 /mnt/d && sudo cp gksshd-0.1.1-gk.tar.gz /mnt/d && sudo umount /mnt/d && sudo qemu-nbd --disconnect /dev/nbd0 
