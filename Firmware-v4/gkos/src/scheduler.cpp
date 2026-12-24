@@ -385,6 +385,11 @@ void Block(kernel_time until, PThread block_on)
 
 void Scheduler::Unschedule(PThread t)
 {
+    if(t->delete_guards)
+    {
+        klog("scheduler: attempt to delete thread with delete guard\n");
+        return;
+    }
     for(int i = 0; i < npriorities; i++)
     {
         CriticalGuard cg(tlist[i].sl);
