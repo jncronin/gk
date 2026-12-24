@@ -345,6 +345,13 @@ ThreadDeletionPreventionGuard::ThreadDeletionPreventionGuard()
     is_valid = true;
     auto t = GetCurrentThreadForCore();
     CriticalGuard cg(t->sl);
+    if(t->for_deletion && !t->delete_guards)
+    {
+        // rescheduled and called tdpg immediately after being descheduled - quit
+        is_valid = false;
+        Yield();
+        return;
+    }
     t->delete_guards++;
 }
 
