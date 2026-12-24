@@ -12,7 +12,7 @@ static void *cleanup_thread(void *);
 
 void init_cleanup()
 {
-    Schedule(Thread::Create("cleanup", cleanup_thread, nullptr, true, GK_PRIORITY_NORMAL, p_kernel));
+    Schedule(Thread::Create("cleanup", cleanup_thread, nullptr, true, GK_PRIORITY_LOW, p_kernel));
 }
 
 void *cleanup_thread(void *)
@@ -53,6 +53,7 @@ void *cleanup_thread(void *)
 
                         /* Check all threads are not running and have no delete guards */
                         std::vector<id_t> finished_threads;
+                        std::vector<id_t> unfinished_threads;
                         for(auto tid : proc_threads)
                         {
                             auto ct = ThreadList.Get(tid);
@@ -96,6 +97,10 @@ void *cleanup_thread(void *)
                             {
                                 finished_threads.push_back(tid);
                             }
+                            else
+                            {
+                                unfinished_threads.push_back(tid);
+                            }
                         }
 
                         {
@@ -113,11 +118,15 @@ void *cleanup_thread(void *)
                             }
                         }
 
-                        if(proc_threads.size() > finished_threads.size())
+                        // let the unfinished threads run
+                        for(auto tid : unfinished_threads)
                         {
-                            // let the unfinished threads run
-                            Yield();
-                            //Block(clock_cur() + kernel_time_from_ms(1000));
+                            auto ctid = ThreadList.Get(tid);
+                            if(ctid.v)
+                            {
+                                ctid.v->blocking.unblock();
+                                signal_thread_woken(ctid.v);
+                            }
                         }
                     }
                 }
