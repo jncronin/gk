@@ -66,6 +66,8 @@ static_assert(sizeof(cm33_data_kernel) == 27*4 + 8 * 1024);
 #define CM33_DK_SR_OLED_AVAILABLE       0x20000
 #define CM33_DK_SR_OLED_ENABLED         0x40000
 #define CM33_DK_SR_ANALOG_TRIGGERS      0x80000
+#define CM33_DK_SR_TOUCH_AVAILABLE      0x100000
+#define CM33_DK_SR_TILT_AVAILABLE       0x200000
 
 // commands
 #define CM33_DK_CMD_TILT_ENABLE     1

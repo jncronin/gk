@@ -352,7 +352,8 @@ static void *cm33_manager_thread(void *)
         }
 
         // program calibration data, if necessary
-        if(input_tilt_enable && !(dk->sr & CM33_DK_SR_TILT_ENABLE))
+        if(input_tilt_enable && !(dk->sr & CM33_DK_SR_TILT_ENABLE) &&
+            (dk->sr & CM33_DK_SR_TILT_AVAILABLE))
         {
             cm33_send_cmd(CM33_DK_CMD_TILT_ENABLE);
         }
@@ -360,7 +361,8 @@ static void *cm33_manager_thread(void *)
         {
             cm33_send_cmd(CM33_DK_CMD_TILT_DISABLE);
         }
-        if(input_touch_enable && !(dk->sr & CM33_DK_SR_TOUCH_ENABLE))
+        if(input_touch_enable && !(dk->sr & CM33_DK_SR_TOUCH_ENABLE) &&
+            (dk->sr & CM33_DK_SR_TOUCH_AVAILABLE))
         {
             cm33_send_cmd(CM33_DK_CMD_TOUCH_ENABLE);
         }

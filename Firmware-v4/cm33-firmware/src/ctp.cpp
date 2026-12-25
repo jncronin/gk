@@ -44,54 +44,63 @@ static void msleep(unsigned int ms)
 static int gsl_ts_write(int addr, char *pdata, unsigned int datalen)
 {
     auto &i2c1 = i2c(4);
-    return i2c1.RegisterWrite(ctp_addr, (uint8_t)addr, pdata, datalen);
+    return (i2c1.RegisterWrite(ctp_addr, (uint8_t)addr, pdata, datalen) == (int)datalen) ? 0 : -1;
 }
 
 static int gsl_ts_read(int addr, char *pdata, unsigned int datalen)
 {
     auto &i2c1 = i2c(4);
-    return i2c1.RegisterRead(ctp_addr, (uint8_t)addr, pdata, datalen);
+    return (i2c1.RegisterRead(ctp_addr, (uint8_t)addr, pdata, datalen) == (int)datalen) ? 0 : -1;
 }
 
-static void clr_reg()
+static int clr_reg()
 {
 	char write_buf[4]	= {0};
 
 	write_buf[0] = 0x88;
-	gsl_ts_write(0xe0, &write_buf[0], 1); 	
+	if(gsl_ts_write(0xe0, &write_buf[0], 1) == -1)
+		return -1;	
 	msleep(20);
 	write_buf[0] = 0x01;
-	gsl_ts_write(0x80, &write_buf[0], 1); 	
+	if(gsl_ts_write(0x80, &write_buf[0], 1) == -1)
+		return -1;
 	msleep(5);
 	write_buf[0] = 0x04;
-	gsl_ts_write(0xe4, &write_buf[0], 1); 	
+	if(gsl_ts_write(0xe4, &write_buf[0], 1) == -1)
+		return -1;
 	msleep(5);
 	write_buf[0] = 0x00;
-	gsl_ts_write(0xe0, &write_buf[0], 1); 	
+	if(gsl_ts_write(0xe0, &write_buf[0], 1) == -1)
+		return -1;
 	msleep(20);
+	return 0;
 }
 
-static void reset_chip(void)
+static int reset_chip(void)
 {
 	char buf[4] = {0x00};
 	
 	buf[0] = 0x88;	
-	gsl_ts_write(0xe0, buf, 1);
+	if(gsl_ts_write(0xe0, buf, 1) == -1)
+		return -1;
 	msleep(10);
 	
 	buf[0] = 0x04;
-	gsl_ts_write(0xe4, buf, 1);
+	if(gsl_ts_write(0xe4, buf, 1) == -1)
+		return -1;
 	
 	msleep(10);
 	buf[0] = 0x00;
 	buf[1] = 0x00;	
 	buf[2] = 0x00;	
 	buf[3] = 0x00;		
-	gsl_ts_write(0xbc, buf, 4);
+	if(gsl_ts_write(0xbc, buf, 4) == -1)
+		return -1;
 	msleep(10);
+	return 0;
 }
 
-static void gsl_load_fw(void)
+static int gsl_load_fw(void)
 {
 	char buf[4] = {0};
 	char reg = 0;
@@ -111,7 +120,8 @@ static void gsl_load_fw(void)
 		if (0xf0 == ptr_fw[source_line].offset)
 		{
 			buf[0] = (char)(ptr_fw[source_line].val & 0x000000ff);
-			gsl_ts_write(0xf0, buf, 1);
+			if(gsl_ts_write(0xf0, buf, 1) == -1)
+				return -1;
 		}
 		else 
 		{
@@ -121,15 +131,16 @@ static void gsl_load_fw(void)
 			buf[2] = (char)((ptr_fw[source_line].val & 0x00ff0000) >> 16);
 			buf[3] = (char)((ptr_fw[source_line].val & 0xff000000) >> 24);
 
-			gsl_ts_write(reg, buf, 4);
+			if(gsl_ts_write(reg, buf, 4) == -1)
+				return -1;
 		}
 	}
 
 	printk("=============gsl_load_fw end==============\n");
-
+	return 0;
 }
 
-static void startup_chip(void)
+static int startup_chip(void)
 {
 	char buf[4] = {0x00};
 
@@ -147,11 +158,13 @@ static void startup_chip(void)
 	msleep(20);	
 #endif
 
-    gsl_ts_write(0xe0, buf, 4);
+    if(gsl_ts_write(0xe0, buf, 4) == -1)
+		return -1;
 	msleep(10);
+	return 0;
 }
 
-static void gsl_reset()
+static int gsl_reset()
 {
     CTP_WAKE.set_as_output();
     CTP_WAKE.clear();
@@ -159,12 +172,19 @@ static void gsl_reset()
     CTP_WAKE.set();
 	msleep(20);
 
-	clr_reg();
-	reset_chip();
-	gsl_load_fw();
-	startup_chip();
-	reset_chip();			
-	startup_chip();
+	if(clr_reg() == -1)
+		return -1;
+	if(reset_chip() == -1)
+		return -1;
+	if(gsl_load_fw() == -1)
+		return -1;
+	if(startup_chip() == -1)
+		return -1;
+	if(reset_chip() == -1)
+		return -1;		
+	if(startup_chip() == -1)
+		return -1;
+	return 0;
 }
 
 struct ctp_point
@@ -272,12 +292,34 @@ static void check_mem_data(void)
 
 [[maybe_unused]] static void ctp_thread(void *)
 {
+	int nfails = 0;
 	while(true)
 	{
 		if(!ctp_is_init)
 		{
-			gsl_reset();
-			ctp_is_init = true;
+			if(gsl_reset() == 0)
+			{
+				nfails = 0;
+				ctp_is_init = true;
+
+				UninterruptibleGuard ug;
+				dk.sr |= CM33_DK_SR_TOUCH_AVAILABLE;
+			}
+			else
+			{
+				nfails++;
+				auto to_block = 100 * nfails * nfails;	// exponential backoff
+				if(to_block > 30000)
+					to_block = 30000;
+
+				{
+					UninterruptibleGuard ug;
+					dk.sr &= ~CM33_DK_SR_TOUCH_AVAILABLE;
+				}
+
+				vTaskDelay(pdMS_TO_TICKS(to_block));
+				continue;
+			}
 		}
 
 		ctp_command cmd;

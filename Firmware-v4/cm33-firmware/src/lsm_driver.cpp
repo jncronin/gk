@@ -5,6 +5,7 @@
 #include "kernel_time.h"
 #include "Fusion.h"
 #include "interface/cm33_data.h"
+#include "guard.h"
 
 #include "FreeRTOS.h"
 #include "semphr.h"
@@ -26,6 +27,7 @@ static const constexpr pin LSM6DSL_EN { GPIOD, 9 };
 static const constexpr unsigned int addr = 0x6a;
 
 extern cm33_data_userspace d;
+extern cm33_data_kernel dk;
 
 void init_lsm()
 {
@@ -49,7 +51,16 @@ int lsm_poll()
     {
         auto ret = lsm_reset();
         if(ret != 0)
+        {
+            UninterruptibleGuard ug;
+            dk.sr &= ~CM33_DK_SR_TILT_AVAILABLE;
             return ret;
+        }
+        else
+        {
+            UninterruptibleGuard ug;
+            dk.sr |= CM33_DK_SR_TILT_AVAILABLE;
+        }
     }
 
     uint8_t who;
