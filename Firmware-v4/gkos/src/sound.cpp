@@ -710,12 +710,14 @@ int syscall_audiowaitfree(int *_errno)
         {
             CriticalGuard cg(ac.sl_sound);
             buf_has_space = _ptr_plus_one(ac.rd_ptr, ac) != ac.wr_ptr;
-        }
-        if(!buf_has_space)
-        {
-            ac.waiting_threads.Wait();
-            if(GetCurrentThreadForCore()->for_deletion)
-                return -1;
+            if(!buf_has_space)
+            {
+                auto acq_val = ac.waiting_threads.TryAcquire();
+                if(GetCurrentThreadForCore()->for_deletion)
+                    return -1;
+                else if(acq_val == 0)
+                    Yield();
+            }
         }
     } while(!buf_has_space);
     
