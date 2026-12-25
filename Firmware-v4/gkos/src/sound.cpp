@@ -716,7 +716,7 @@ int syscall_audiowaitfree(int *_errno)
                 if(GetCurrentThreadForCore()->for_deletion)
                     return -1;
                 else if(acq_val == 0)
-                    Yield();
+                    Block();
             }
         }
     } while(!buf_has_space);
