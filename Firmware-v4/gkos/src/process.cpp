@@ -76,7 +76,7 @@ PProcess Process::Create(const std::string &_name, bool _is_privileged, PProcess
     ret->window_title = _name;
 
     /* Clear oleds */
-    for(int i = 0; i < sizeof(ret->oleds) / sizeof(ret->oleds[0]); i++)
+    for(unsigned int i = 0; i < sizeof(ret->oleds) / sizeof(ret->oleds[0]); i++)
     {
         ret->oleds[i].file = nullptr;
         ret->oleds[i].w = 48;
