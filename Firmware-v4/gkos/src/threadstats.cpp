@@ -82,9 +82,11 @@ void dump_threadstats()
 
     std::sort(tis.begin(), tis.end(), [](const auto &a, const auto &b) { return a.usage < b.usage; });
 
+#if GK_DUMP_THREADSTATS
     for(const auto &ctis : tis)
     {
         klog("%d:%d: %s:%s %s\n", ctis.id, ctis.pid, ctis.name.c_str(), ctis.proc.c_str(),
             std::to_string(ctis.usage).c_str());
     }
+#endif
 }
