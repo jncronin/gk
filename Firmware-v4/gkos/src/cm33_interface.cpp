@@ -57,8 +57,8 @@ static int input_throttle_stick_ndetents = 0;
 static bool input_left_stick_4way = false;
 static bool input_right_stick_4way = false;
 static bool input_tilt_stick_4way = false;
-static bool oled_to_enable = false;
-static bool oled_to_disable = false;
+
+static FixedQueue<int, 8> q_oleden;
 
 static void cm33_irq(exception_regs *, uint64_t, void *);
 
@@ -502,15 +502,19 @@ static void *cm33_manager_thread(void *)
         if(dk->throttle_calib.analog_dz != input_joy_calib[3].analog_dz)
             dk->throttle_calib.analog_dz = input_joy_calib[3].analog_dz;
 
-        if(oled_to_enable)
+        int oled_cmd;
+        while(q_oleden.TryPop(&oled_cmd))
         {
-            cm33_send_cmd(CM33_DK_CMD_OLED_ENABLE);
-            oled_to_enable = false;
-        }
-        if(oled_to_disable)
-        {
-            cm33_send_cmd(CM33_DK_CMD_OLED_DISABLE);
-            oled_to_disable = false;
+            if(oled_cmd)
+            {
+                klog("oled: send enable command\n");
+                cm33_send_cmd(CM33_DK_CMD_OLED_ENABLE);
+            }
+            else
+            {
+                klog("oled: send disable command\n");
+                cm33_send_cmd(CM33_DK_CMD_OLED_DISABLE);
+            }
         }
 
         // check for messages
@@ -620,15 +624,17 @@ int cm33_set_throttle_stick_detent(bool en, int ndetents)
 
 int cm33_set_oled(bool en)
 {
+    klog("oled: %s oleds\n", en ? "enable" : "disable");
     if(en)
-        oled_to_enable = true;
+        q_oleden.Push(1);
     else
-        oled_to_disable = true;
+        q_oleden.Push(0);
     return 0;
 }
 
 int cm33_set_oled_scr(int scr_id, bool en)
 {
+    klog("oled: %s scr %d\n", en ? "enable" : "disable", scr_id);
     if(scr_id < 0 || scr_id >= GK_OLED_COUNT)
         return -1;
     if(en)
