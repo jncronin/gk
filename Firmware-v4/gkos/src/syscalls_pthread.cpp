@@ -637,7 +637,7 @@ int syscall_pthread_cond_timedwait(pthread_cond_t *cond,
     {
         tout = kernel_time_from_timespec(abstime, CLOCK_REALTIME);
     }
-    if(kernel_time_is_valid(tout) && tout > clock_cur())
+    if(kernel_time_is_valid(tout) && tout < clock_cur())
     {
         m->unlock();
         *_errno = ETIMEDOUT;
