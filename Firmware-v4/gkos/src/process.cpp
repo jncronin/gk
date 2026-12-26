@@ -75,10 +75,10 @@ PProcess Process::Create(const std::string &_name, bool _is_privileged, PProcess
 
     ret->window_title = _name;
 
-    /* For now, set cursor image as oled buttons */
-    for(int i = 0; i < 4; i++)
+    /* Clear oleds */
+    for(int i = 0; i < sizeof(ret->oleds) / sizeof(ret->oleds[0]); i++)
     {
-        ret->oleds[i].file = f_cursor48;
+        ret->oleds[i].file = nullptr;
         ret->oleds[i].w = 48;
         ret->oleds[i].h = 48;
         ret->oleds[i].stride = 48*4;
