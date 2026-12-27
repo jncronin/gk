@@ -10,13 +10,14 @@ static BinarySemaphore sem_klogfile;
 static LockFreeBuffer *buf = nullptr;
 static bool logfile_stop = false;
 
-static PThread t_logfile;
+static WPThread t_logfile;
 
 void init_klogfile()
 {
-    t_logfile = Thread::Create("klogfile", klogfile_thread, nullptr, true, GK_PRIORITY_IDLE + 1,
+    auto klt = Thread::Create("klogfile", klogfile_thread, nullptr, true, GK_PRIORITY_IDLE + 1,
         p_kernel);
-    sched.Schedule(t_logfile);
+    t_logfile = klt;
+    sched.Schedule(klt);
 }
 
 int klogbuffer_purge_file(LockFreeBuffer &_buf)
@@ -39,7 +40,10 @@ void *klogfile_thread(void *)
     {
         if(logfile_stop)
         {
-            t_logfile = nullptr;
+            if(fd)
+            {
+                close(fd);
+            }
             return nullptr;
         }
         if(!sem_klogfile.Wait(clock_cur() + kernel_time_from_ms(500)))
@@ -113,8 +117,10 @@ int klogfile_close()
     logfile_stop = true;
     sem_klogfile.Signal();
 
-    while(t_logfile != nullptr)
+    while(auto klt = t_logfile.lock())
     {
+        sched.ChangePriority(klt, klt->base_priority, GK_PRIORITY_VERYHIGH);
+        klt.reset();
         Yield();
     }
 
