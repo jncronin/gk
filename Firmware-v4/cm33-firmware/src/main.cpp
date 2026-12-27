@@ -655,7 +655,7 @@ static void joystick_tick()
         d.trig_raw.y = 0;
     }
     d.throttle_raw.x = 8192;
-    d.throttle_raw.y = joy_scale(adc_vals[4] & 0x3fffu, false);
+    d.throttle_raw.y = joy_scale(adc_vals[4] & 0x3fffu, true);
 
     joy_apply_calibration(&d.joy_a_raw, &d.joy_a, &dk.joy_a_calib, true);
     joy_apply_calibration(&d.joy_b_raw, &d.joy_b, &dk.joy_b_calib, true);
