@@ -176,6 +176,7 @@ extern "C" int mp_kmain(const gkos_boot_interface *_gbi, uint64_t magic)
 
     init_btnled();
     btnled_setcolor(0x808080);
+    cm33_set_oled_brightness();
 
     Schedule(Thread::Create("init", init_thread, nullptr, true, GK_PRIORITY_NORMAL, p_kernel));
 

@@ -18,8 +18,15 @@ static bool oled_is_init = false;
 static void oled_task(void *);
 
 static unsigned int oleds_available = 0;
+static unsigned int cur_brightness = 0x80;
+static uint32_t oleds_enabled = 0;
 
 static TaskHandle_t oled_thread;
+static QueueHandle_t oled_q;
+
+#define OLED_MSG_ENABLE     1
+#define OLED_MSG_DISABLE    0
+#define OLED_MSG_BRIGHTNESS 0x1000
 
 static const char ch1115_init[] = 
 {
@@ -52,10 +59,20 @@ static const char ch1115_off[] =
     0xae
 };
 
+static char ch1115_setbrightness[] =
+{
+    0x00,
+    0x81,
+    0x80
+};
+
 static int oled_enable_int(int en);
+
+static int _oled_send_brightness_command(void);
 
 void init_oled()
 {
+    oled_q = xQueueCreate(8, sizeof(unsigned int));
     xTaskCreate(oled_task, "oled", 2048, nullptr, configMAX_PRIORITIES - 1,
         &oled_thread);
 }
@@ -273,6 +290,9 @@ static int _oled_scr_enable(unsigned int scr_id, bool enable)
 
     if(enable)
     {
+        i2cret = _oled_send_brightness_command();
+        if(i2cret != 0)
+            return i2cret;
         return (i2c1.Write(0x3c, ch1115_on, sizeof(ch1115_on)) == sizeof(ch1115_on)) ? 0 : -1;
     }
     else
@@ -289,6 +309,44 @@ int oled_scr_enable(unsigned int scr_id, bool enable)
     return ret;
 }
 
+static int oled_set_brightness(unsigned int b)
+{
+    //klog("oled: set_brightness %u, enabled: %x\n", b, oleds_enabled);
+    cur_brightness = b;
+
+    if(!oleds_enabled)
+        return 0;
+
+    auto &i2c1 = i2c(1);
+    xSemaphoreTake(m_i2c1, portMAX_DELAY);
+
+    for(auto i = 0u; i < 8u; i++)
+    {
+        auto i2cmsg = 1u << i;
+        if(!(oleds_enabled & i2cmsg))
+            continue;
+        
+        auto i2cret = i2c1.Write(0x70, &i2cmsg, 1);
+        if(i2cret != 1)
+        {
+            klog("oled: set_brightness: tca write failed %x\n", i2cmsg);
+            xSemaphoreGive(m_i2c1);
+            return -1;
+        }
+
+        i2cret = _oled_send_brightness_command();
+        if(i2cret != 0)
+        {
+            klog("oled: send brightness failed %d\n", i);
+            xSemaphoreGive(m_i2c1);
+            return -1;
+        }
+    }
+
+    xSemaphoreGive(m_i2c1);
+    return 0;
+}
+
 void oled_task(void *)
 {
     /* First check for presence of oleds then power down */
@@ -298,9 +356,17 @@ void oled_task(void *)
     while(true)
     {
         uint32_t cmd;
-        if(xTaskNotifyWait(0, 0, &cmd, portMAX_DELAY) == pdTRUE)
+        if(xQueueReceive(oled_q, &cmd, portMAX_DELAY) == pdTRUE)
         {
-            oled_enable_int(cmd ? 1 : 0);
+            if(cmd == OLED_MSG_ENABLE || cmd == OLED_MSG_DISABLE)
+            {
+                auto nenabled = oled_enable_int(cmd);
+                if(nenabled < 0)
+                    nenabled = 0;
+                oleds_enabled = (uint32_t)nenabled;
+            }
+            else if(cmd & OLED_MSG_BRIGHTNESS)
+                oled_set_brightness(cmd & ~OLED_MSG_BRIGHTNESS);
         }
     }
 }
@@ -371,10 +437,25 @@ int oled_enable_int(int en)
 
 int oled_enable(int en)
 {
-    if(!oled_thread)
+    if(!oled_q)
+        return -1;
+    
+    unsigned int q_msg = en ? OLED_MSG_ENABLE : OLED_MSG_DISABLE;
+    return (xQueueSend(oled_q, (void *)&q_msg, 0) == pdPASS) ? 0 : -1;
+}
+
+int oled_brightness(unsigned int bval)
+{
+    if(!oled_q)
         return -1;
 
-    xTaskNotify(oled_thread, en ? 1U : 0U, eSetValueWithOverwrite);
+    unsigned int q_msg = OLED_MSG_BRIGHTNESS | bval;
+    return (xQueueSend(oled_q, (void *)&q_msg, 0) == pdPASS) ? 0 : -1;
+}
 
-    return 0;
+int _oled_send_brightness_command()
+{
+    auto &i2c1 = i2c(1);
+    ch1115_setbrightness[2] = cur_brightness;
+    return (i2c1.Write(0x3c, ch1115_setbrightness, sizeof(ch1115_setbrightness)) == sizeof(ch1115_setbrightness)) ? 0 : -1;
 }

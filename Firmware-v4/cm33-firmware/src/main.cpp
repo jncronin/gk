@@ -787,6 +787,13 @@ static void tick()
                 break;
         }
 
+        if(dk.cr & CM33_DK_CMD_OLED_SETBRIGHTNESS)
+        {
+            auto bval = dk.cr & ~CM33_DK_CMD_OLED_SETBRIGHTNESS;
+            //klog("oled: set brightness %u\n", bval);
+            oled_brightness(bval);
+        }
+
         if(dk.cr >= CM33_DK_CMD_THROTTLE_STICK_DETENT &&
             dk.cr <= CM33_DK_CMD_THROTTLE_STICK_DETENT_END)
         {

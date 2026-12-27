@@ -15,5 +15,7 @@ int cm33_set_throttle_stick_detent(bool en, int ndetents);
 int cm33_set_oled(bool en);
 int cm33_set_oled_scr(int scr_id, bool en);
 void *cm33_get_oled_buffer(int scr_id);
+int cm33_set_oled_brightness(uint32_t bright_256);
+int cm33_set_oled_brightness();
 
 #endif

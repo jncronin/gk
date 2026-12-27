@@ -10,6 +10,7 @@
 #include "cache.h"
 #include "persistent.h"
 #include "btnled.h"
+#include "cm33_interface.h"
 #include <stm32mp2xx.h>
 #include <atomic>
 #include <cmath>
@@ -947,7 +948,10 @@ int screen_set_brightness(int bright, bool persist)
     TIM2_VMEM->CCR1 = vout_sc_i;
 
     if(persist)
+    {
         btnled_updatecolor();
+        cm33_set_oled_brightness();
+    }
 
     return bright;
 }

@@ -9,6 +9,8 @@
 #include "process.h"
 #include "supervisor.h"
 #include "gk_conf.h"
+#include "screen.h"
+#include <cmath>
 
 #define RISAF2_VMEM ((RISAF_TypeDef *)PMEM_TO_VMEM(RISAF2_BASE))
 #define RAMCFG_VMEM ((RAMCFG_TypeDef *)PMEM_TO_VMEM(RAMCFG_BASE))
@@ -59,6 +61,7 @@ static bool input_right_stick_4way = false;
 static bool input_tilt_stick_4way = false;
 
 static FixedQueue<int, 8> q_oleden;
+static FixedQueue<uint32_t, 64> q_oledbrightness;
 
 static void cm33_irq(exception_regs *, uint64_t, void *);
 
@@ -517,6 +520,14 @@ static void *cm33_manager_thread(void *)
             }
         }
 
+        uint32_t oled_brightness;
+        while(q_oledbrightness.TryPop(&oled_brightness))
+        {
+            oled_brightness &= 0xffu;
+            //klog("oled: sent brightness command %u\n", oled_brightness);
+            cm33_send_cmd(CM33_DK_CMD_OLED_SETBRIGHTNESS | oled_brightness);
+        }
+
         // check for messages
         if(dk->rb_paddr)
         {
@@ -653,4 +664,30 @@ void *cm33_get_oled_buffer(int scr_id)
     if(scr_id < 0 || scr_id >= GK_OLED_COUNT)
         return nullptr;
     return (void *)dk->oled_img[scr_id];
+}
+
+int cm33_set_oled_brightness(uint32_t v)
+{
+    auto ret = q_oledbrightness.Push(v) ? 0 : -1;
+    //klog("oled: queue brightness command %u %s\n", v, (ret == 0) ? "succeeded" : "failed");
+    return ret;
+}
+
+int cm33_set_oled_brightness()
+{
+    auto sbright = screen_get_brightness();
+
+    const double minimum = 0.01;
+    const double fsr = 1.0 - minimum;       // scale to this * ARR
+    const double gamma = 2.2;
+
+    double vin = (double)sbright / 100.0;
+    double vout = std::pow(vin, gamma);
+
+    double vout_sc = vout * fsr + minimum;
+    auto obright = (int)std::round(vout_sc * 255.0);
+    if(obright < 0) obright = 0;
+    if(obright > 255) obright = 255;
+
+    return cm33_set_oled_brightness((uint32_t)obright);
 }

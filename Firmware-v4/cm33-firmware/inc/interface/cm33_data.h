@@ -43,9 +43,10 @@ struct cm33_data_kernel
 
     volatile uint32_t oleds_to_enable;
     volatile uint8_t oled_img[8][1024];
+    volatile uint32_t oled_brightness;
 };
 
-static_assert(sizeof(cm33_data_kernel) == 27*4 + 8 * 1024);
+static_assert(sizeof(cm33_data_kernel) == 28*4 + 8 * 1024);
 
 // status register
 #define CM33_DK_SR_READY            1
@@ -93,6 +94,7 @@ static_assert(CM33_DK_CMD_LEFT_STICK_8WAY == CM33_DK_CMD_THROTTLE_STICK_DETENT_E
 #define CM33_DK_CMD_TILT_STICK_4WAY             34
 #define CM33_DK_CMD_OLED_ENABLE                 35
 #define CM33_DK_CMD_OLED_DISABLE                36
+#define CM33_DK_CMD_OLED_SETBRIGHTNESS          0x1000
 
 // messages
 #define CM33_DK_MSG_MASK            (0xffU << 24)
