@@ -28,7 +28,7 @@ class Mutex
 
     public:
         Spinlock sl;
-        id_t id;
+        id_t id = 0;
         Mutex(bool recursive = false, bool error_check = false);
         int lock(ticket_t new_ticket = kernel_time_invalid(), bool allow_deadlk = false);
         bool try_lock(int *reason = nullptr, bool block = true, kernel_time tout = kernel_time(),
@@ -44,6 +44,9 @@ class Mutex
 
         /* Does the current thread own the mutex? */
         bool held();
+
+        /* Disable copying mutexes */
+        Mutex(const Mutex &) = delete;
 };
 
 class RwLock
