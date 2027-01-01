@@ -12,12 +12,31 @@
 #include "elf.h"
 #include "gkos_boot_interface.h"
 #include "elf_get_symbol.h"
+#include "clocks.h"
+#include "../../gkos/inc/gk_conf.h"
+
+#define persistent ((volatile uint32_t *)0x46010100UL)
 
 static const constexpr pin EV_BLUE      { GPIOJ, 7 };
 static const constexpr pin EV_RED       { GPIOH, 4 };
 static const constexpr pin EV_GREEN     { GPIOD, 8 };
 static const constexpr pin EV_ORANGE    { GPIOJ, 6 };
 static const constexpr pin GK_BTNLED_R  { GPIOJ, 6 };
+static const constexpr pin GK_BTNLED_G  { GPIOK, 6 };
+static const constexpr pin GK_BTNLED_B  { GPIOK, 3 };
+
+class invertable_pin
+{
+    public:
+        const pin *p = nullptr;
+        bool invert = false;
+
+        void set_as_output() { if(p) p->set_as_output(); }
+        void set() { if(!p) return; if(invert) p->clear(); else p->set(); }
+        void clear() { if(!p) return; if(invert) p->set(); else p->clear(); }
+};
+
+invertable_pin pin_R, pin_G, pin_B;
 
 gkos_boot_interface gbi{};
 
@@ -44,9 +63,6 @@ int main(uint32_t bootrom_val)
     init_gic();
     init_clocks();
     
-    EV_BLUE.set_as_output();
-    GK_BTNLED_R.set_as_output();
-
     /* We use certain ADC channels that can come from several pins.  To stop them being connected
         together internally (default pin mode is analog) we set them as input here */
     const constexpr pin analog_pins[] {
@@ -70,7 +86,7 @@ int main(uint32_t bootrom_val)
         for(unsigned int cid = 0; cid <= 6; cid++)
         {
             //klog("risab @ %p, cid %u\n", risab, cid);
-            auto enable_val = (cid <= 1) ? 0xffffffffU : 0U;
+            auto enable_val = (cid <= 2) ? 0xffffffffU : 0U;
             risab->CID[cid].PRIVCFGR = enable_val;
             risab->CID[cid].RDCFGR = enable_val;
             risab->CID[cid].WRCFGR = enable_val;
@@ -92,6 +108,22 @@ int main(uint32_t bootrom_val)
     {
         klog("SSBL: PMIC PRODUCT_ID: %08x, VERSION_SR: %08x\n",
             pmic_read_register(0), pmic_read_register(1));
+
+        if(pmic_read_register(0) == 0x22)
+        {
+            pin_R = invertable_pin { &GK_BTNLED_R, false };
+            pin_G = invertable_pin { &GK_BTNLED_G, false };
+            pin_B = invertable_pin { &GK_BTNLED_B, false };
+        }
+        else
+        {
+            pin_R = invertable_pin { &EV_ORANGE, true };
+            pin_G = invertable_pin { &EV_GREEN, true };
+            pin_B = invertable_pin { &EV_BLUE, true };
+        }
+        pin_R.set_as_output();
+        pin_G.set_as_output();
+        pin_B.set_as_output();
 
         // start buck 7 if not already on
         pmic_vreg buck7 { pmic_vreg::Buck, 7, true, 3300, pmic_vreg::HP };
@@ -123,16 +155,19 @@ int main(uint32_t bootrom_val)
         pmic_write_register(0x12, pkey_lkp_cr);
 
         // say hi if reset via CPU or via NRST
-        if(reset_sr == 0x40 || reset_sr == 0x01 || true)
+        if(reset_sr == 0x40 || reset_sr == 0x01)
         {
-            const pin &hi_pin = (pmic_read_register(0) == 0x22) ? GK_BTNLED_R : EV_BLUE;
-            for(int n = 0; n < 4; n++)
-            {
-                hi_pin.set();
-                for(int i = 0; i < 25000000; i++) __DSB();
-                hi_pin.clear();
-                for(int i = 0; i < 25000000; i++) __DSB();
-            }
+            pin_R.set();
+            udelay(2000000);
+            pin_R.clear();
+        }
+
+        // also say hi if reboot flag set
+        if(persistent[0] & GK_REBOOTFLAG_DELAYBOOT)
+        {
+            pin_G.set();
+            udelay(2000000);
+            pin_G.clear();
         }
     }
 
