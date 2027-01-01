@@ -1233,6 +1233,7 @@ void SyscallHandler(syscall_no sno, void *r1, void *r2, void *r3, uintptr_t lr, 
             break;
 
         case __syscall_reboot:
+            persistent_reboot_flags_set(GK_REBOOTFLAG_DELAYBOOT);
             *reinterpret_cast<int *>(r1) = syscall_shutdown(1, reinterpret_cast<int *>(r3));
             break;
 
