@@ -1229,29 +1229,11 @@ void SyscallHandler(syscall_no sno, void *r1, void *r2, void *r3, uintptr_t lr, 
             break;
 
         case __syscall_shutdown:
-            if(GetCurrentPProcessForCore() == p_gksupervisor)
-            {
-                supervisor_shutdown_system();
-                *reinterpret_cast<int *>(r1) = 0;
-            }
-            else
-            {
-                *reinterpret_cast<int *>(r3) = EACCES;
-                *reinterpret_cast<int *>(r1) = -1;
-            }
+            *reinterpret_cast<int *>(r1) = syscall_shutdown(0, reinterpret_cast<int *>(r3));
             break;
 
         case __syscall_reboot:
-            if(GetCurrentPProcessForCore() == p_gksupervisor)
-            {
-                supervisor_reboot_system();
-                *reinterpret_cast<int *>(r1) = 0;
-            }
-            else
-            {
-                *reinterpret_cast<int *>(r3) = EACCES;
-                *reinterpret_cast<int *>(r1) = -1;
-            }
+            *reinterpret_cast<int *>(r1) = syscall_shutdown(1, reinterpret_cast<int *>(r3));
             break;
 
         case __syscall_setoled:

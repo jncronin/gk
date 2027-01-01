@@ -22,6 +22,7 @@ static void *supervisor_update_userspace_thread(void *);
 static void *supervisor_pwrbtn_thread(void *);
 
 extern unsigned int reboot_flags;
+bool do_reboot = false;
 
 bool init_supervisor()
 {
@@ -43,7 +44,7 @@ void *supervisor_pwrbtn_thread(void *)
     {
         if(sem_pwrbtn.Wait())
         {
-            if(reboot_flags & GK_REBOOTFLAG_RAWSD)
+            if((reboot_flags & GK_REBOOTFLAG_RAWSD) || do_reboot)
                 supervisor_reboot_system();
             else
                 supervisor_shutdown_system();
@@ -53,8 +54,24 @@ void *supervisor_pwrbtn_thread(void *)
 
 int supervisor_pwrbtn_release()
 {
+    do_reboot = false;
     sem_pwrbtn.Signal();
     return 0;
+}
+
+int syscall_shutdown(int reboot, int *_errno)
+{
+    if(GetCurrentPProcessForCore() == p_gksupervisor)
+    {
+        do_reboot = reboot != 0;
+        sem_pwrbtn.Signal();
+        return 0;
+    }
+    else
+    {
+        *_errno = EACCES;
+        return -1;
+    }
 }
 
 Spinlock sl_sup_active;
