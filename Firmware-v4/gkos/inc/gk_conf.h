@@ -90,5 +90,6 @@
 #define GK_REBOOTFLAG_RAWSD         1
 #define GK_REBOOTFLAG_AUDIOTEST     2
 #define GK_REBOOTFLAG_VIDEOTEST     4
+#define GK_REBOOTFLAG_DELAYBOOT     8
 
 #endif

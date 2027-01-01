@@ -38,3 +38,8 @@ void persistent_reboot_flags_clear(unsigned int flag)
     persistent[PERSISTENT_ID_REBOOT_FLAGS] =
         persistent[PERSISTENT_ID_REBOOT_FLAGS] & ~flag;
 }
+
+bool persistent_reboot_flags_get(unsigned int flag)
+{
+    return (persistent[PERSISTENT_ID_REBOOT_FLAGS] & flag) != 0;
+}

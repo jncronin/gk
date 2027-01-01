@@ -8,12 +8,17 @@
 //#include "reset.h"
 #include "vmem.h"
 #include "klog_file.h"
+#include "persistent.h"
 #include <stm32mp2xx.h>
 
 #define USART6_VMEM ((USART_TypeDef *)PMEM_TO_VMEM(USART6_BASE))
 
 static void supervisor_graceful_close()
 {
+    // in case shutdown doesn't complete properly - set a flag so we delay the next startup
+    auto delay_start_set = persistent_reboot_flags_get(GK_REBOOTFLAG_DELAYBOOT);
+    persistent_reboot_flags_set(GK_REBOOTFLAG_DELAYBOOT);
+
     /* First, switch off the screen and sound */
     screen_set_brightness(0, false);
     sound_set_volume(0, false);
@@ -36,11 +41,15 @@ static void supervisor_graceful_close()
     sd_unmount();
     klog("shutdown: sd disabled\n");
     while(!(USART6_VMEM->ISR & USART_ISR_TXFE));
+
+    if(!delay_start_set)
+        persistent_reboot_flags_clear(GK_REBOOTFLAG_DELAYBOOT);
 }
 
 void supervisor_shutdown_system()
 {
     klog("shutdown: begin shutdown\n");
+
     supervisor_graceful_close();
 
     /* Pull the power plug */

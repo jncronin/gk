@@ -34,5 +34,6 @@ class PersistentMemoryWriteGuard
 
 void persistent_reboot_flags_set(unsigned int flag);
 void persistent_reboot_flags_clear(unsigned int flag);
+bool persistent_reboot_flags_get(unsigned int flag);
 
 #endif
