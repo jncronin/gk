@@ -499,7 +499,7 @@ int pmic_set_power_target(pmic_vreg::_type type, unsigned int id, unsigned int v
 }
 
 static BinarySemaphore sem_pmic_irq;
-extern PProcess p_gksupervisor;
+extern WPProcess p_gksupervisor;
 #define GPIOA_VMEM ((GPIO_TypeDef *)PMEM_TO_VMEM(GPIOA_BASE))
 #define EXTI1_VMEM ((EXTI_TypeDef *)PMEM_TO_VMEM(EXTI1_BASE))
 
@@ -586,8 +586,9 @@ static void *pmic_thread(void *)
                 ev.type = ponkeyn_val ? Event::event_type_t::KeyUp :
                     Event::event_type_t::KeyDown;
                 ev.key = GK_SCANCODE_POWER;
-                if(p_gksupervisor)
-                    p_gksupervisor->events.Push(ev);
+                auto pp_sup = p_gksupervisor.lock();
+                if(pp_sup)
+                    pp_sup->events.Push(ev);
 
                 if(ponkeyn_val)
                 {

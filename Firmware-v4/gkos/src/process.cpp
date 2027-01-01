@@ -17,7 +17,7 @@
 #define DEBUG_PROCESS_PAGES     1
 
 static std::atomic<pid_t> focus_process = 0;
-extern PProcess p_gksupervisor;
+extern WPProcess p_gksupervisor;
 extern PFile f_cursor48;
 
 PProcess Process::Create(const std::string &_name, bool _is_privileged, PProcess parent)
@@ -383,10 +383,16 @@ bool Process::check_process_pages_vs_ttbr()
                 {
                     if(!owned_pages.contains(pte & PAGE_PADDR_MASK))
                     {
-                        ret = false;
-                        klog("process: owned_pages does not include page %llx for vaddr %llx\n",
-                            pte & PAGE_PADDR_MASK,
-                            pdi * VBLOCK_512M + pti * VBLOCK_64k);
+                        // see if this is a shared region
+                        auto vaddr = pdi * VBLOCK_512M + pti * VBLOCK_64k;
+                        auto reg = user_mem->vblocks.IsAllocated(vaddr);
+                        if(!reg.pmem_is_shared)
+                        {
+                            ret = false;
+                            klog("process: owned_pages does not include page %llx for vaddr %llx\n",
+                                pte & PAGE_PADDR_MASK,
+                                pdi * VBLOCK_512M + pti * VBLOCK_64k);
+                        }
                     }
                 }
             }
@@ -430,6 +436,15 @@ Process::~Process()
     owned_rwlocks.clear();
     owned_semaphores.clear();
     owned_barriers.clear();
+
+    open_files.f.clear();
+
+    /* Finally, signal anything waiting on this */
+    for(auto s : dtor_signal)
+    {
+        s->Signal(SimpleSignal::AddIfLessThanMax);
+    }
+    dtor_signal.clear();
 }
 
 extern PMemBlock process_kernel_info_page;
@@ -563,9 +578,10 @@ int SetFocusProcess(PProcess p)
     p->ShowOleds();
 
     // tell p_supervisor about it
-    if(p_gksupervisor)
+    auto pp_sup = p_gksupervisor.lock();
+    if(pp_sup)
     {
-        p_gksupervisor->events.Push({ .type = Event::event_type_t::CaptionChange });
+        pp_sup->events.Push({ .type = Event::event_type_t::CaptionChange });
     }
 
     return 0;

@@ -19,7 +19,7 @@
 #include "klog_file.h"
 #include "threadstats.h"
 
-PProcess p_gksupervisor;
+WPProcess p_gksupervisor;
 id_t pid_gksupervisor;
 std::unique_ptr<WifiAirocNetInterface> airoc_if;
 
@@ -158,57 +158,59 @@ void *init_thread(void *)
     }
 
     klog("init: opened gksupervisor process\n");
-    p_gksupervisor = Process::Create("gksupervisor", false, GetCurrentPProcessForCore());
+    auto _p_gksupervisor = Process::Create("gksupervisor", false, GetCurrentPProcessForCore());
+    p_gksupervisor = _p_gksupervisor;
 
     Thread::threadstart_t test_ep;
-    auto ret = elf_load_fildes(proc_fd, *p_gksupervisor, &test_ep);
+    auto ret = elf_load_fildes(proc_fd, *_p_gksupervisor, &test_ep);
     klog("init: elf_load_fildes: ret: %d, ep: %llx\n", ret, test_ep);
     proc_fd.reset();
 
-    p_gksupervisor->env.cwd = "/gkmenu-0.1.1-gk";   // run in gkmenu dir so we can load osd files from there
-    p_gksupervisor->env.args.clear();
+    _p_gksupervisor->env.cwd = "/gkmenu-0.1.1-gk";   // run in gkmenu dir so we can load osd files from there
+    _p_gksupervisor->env.args.clear();
     //p_gksupervisor->env.args.push_back("SDL GL Test");
 
-    p_gksupervisor->screen.screen_pf = GK_PIXELFORMAT_RGB565;
-    p_gksupervisor->screen.screen_w = 800;
-    p_gksupervisor->screen.screen_h = 480;
-    p_gksupervisor->screen.color_key = 0x848200U;
-    p_gksupervisor->screen.updates_each_frame = GK_SCREEN_UPDATE_PARTIAL_NOREADBACK;
-    p_gksupervisor->priv_overlay_fb = true;
-    p_gksupervisor->priv_set_brightness = true;
-    p_gksupervisor->priv_control_devices = true;
-    p_gksupervisor->cpu_freq = 800000000U;
+    _p_gksupervisor->screen.screen_pf = GK_PIXELFORMAT_RGB565;
+    _p_gksupervisor->screen.screen_w = 800;
+    _p_gksupervisor->screen.screen_h = 480;
+    _p_gksupervisor->screen.color_key = 0x848200U;
+    _p_gksupervisor->screen.updates_each_frame = GK_SCREEN_UPDATE_PARTIAL_NOREADBACK;
+    _p_gksupervisor->priv_overlay_fb = true;
+    _p_gksupervisor->priv_set_brightness = true;
+    _p_gksupervisor->priv_control_devices = true;
+    _p_gksupervisor->cpu_freq = 800000000U;
 
     // gksupervisor keymap
-    memset(&p_gksupervisor->keymap, 0, sizeof(p_gksupervisor->keymap));
-    p_gksupervisor->keymap.touch_is_mouse = 1;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYA] = GK_SCANCODE_RETURN;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYB] = GK_SCANCODE_ESCAPE;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYJOYDIGILEFT] = GK_SCANCODE_AUDIOPREV;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYJOYDIGIRIGHT] = GK_SCANCODE_AUDIONEXT;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYJOYDIGIUP] = GK_SCANCODE_AUDIOPREV;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYJOYDIGIDOWN] = GK_SCANCODE_AUDIONEXT;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYLEFT] = GK_SCANCODE_LEFT;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYRIGHT] = GK_SCANCODE_RIGHT;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYUP] = GK_SCANCODE_UP;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYDOWN] = GK_SCANCODE_DOWN;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYMENU] = GK_SCANCODE_MENU;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYVOLUP] = GK_SCANCODE_VOLUMEUP;
-    p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYVOLDOWN] = GK_SCANCODE_VOLUMEDOWN;
+    memset(&_p_gksupervisor->keymap, 0, sizeof(_p_gksupervisor->keymap));
+    _p_gksupervisor->keymap.touch_is_mouse = 1;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYA] = GK_SCANCODE_RETURN;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYB] = GK_SCANCODE_ESCAPE;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYJOYDIGILEFT] = GK_SCANCODE_AUDIOPREV;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYJOYDIGIRIGHT] = GK_SCANCODE_AUDIONEXT;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYJOYDIGIUP] = GK_SCANCODE_AUDIOPREV;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYJOYDIGIDOWN] = GK_SCANCODE_AUDIONEXT;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYLEFT] = GK_SCANCODE_LEFT;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYRIGHT] = GK_SCANCODE_RIGHT;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYUP] = GK_SCANCODE_UP;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYDOWN] = GK_SCANCODE_DOWN;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYMENU] = GK_SCANCODE_MENU;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYVOLUP] = GK_SCANCODE_VOLUMEUP;
+    _p_gksupervisor->keymap.gamepad_to_scancode[GK_KEYVOLDOWN] = GK_SCANCODE_VOLUMEDOWN;
 
-    pid_gksupervisor = p_gksupervisor->id;
+    pid_gksupervisor = _p_gksupervisor->id;
 
     if(ret == 0)
     {
-        auto t_test = Thread::Create("gksupervisor", test_ep, nullptr, false, GK_PRIORITY_VERYHIGH, p_gksupervisor);
+        auto t_test = Thread::Create("gksupervisor", test_ep, nullptr, false, GK_PRIORITY_VERYHIGH, _p_gksupervisor);
         if(t_test)
         {
             screen_set_startup_img(nullptr);
-            SetFocusProcess(p_gksupervisor);
+            SetFocusProcess(_p_gksupervisor);
             klog("init: thread created, scheduling it\n");
             sched.Schedule(t_test);
         }    
     }
+    _p_gksupervisor.reset();
 
     if(gbi.btype != gkos_boot_interface::board_type::QEMU)
         init_etnaviv();

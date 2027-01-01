@@ -9,6 +9,8 @@
 #include "vmem.h"
 #include "klog_file.h"
 #include "persistent.h"
+#include "syscalls_int.h"
+#include "klog_buffer.h"
 #include <stm32mp2xx.h>
 
 #define USART6_VMEM ((USART_TypeDef *)PMEM_TO_VMEM(USART6_BASE))
@@ -26,6 +28,41 @@ static void supervisor_graceful_close()
     //LTDC->GCR = 0;
     klog("shutdown: screen off\n");
 
+    /* Close all processes */
+    while(true)
+    {
+        auto open_procs = ProcessList.All();
+        std::vector<std::shared_ptr<SimpleSignal>> ss_waits;
+        for(auto op : open_procs)
+        {
+            auto cp = ProcessList.Get(op);
+            if(cp.v && cp.v->is_privileged == false)
+            {
+                auto ss_wait = std::make_shared<SimpleSignal>();
+                ss_waits.push_back(ss_wait);
+                {
+                    CriticalGuard cg(cp.v->sl);
+                    cp.v->dtor_signal.push_back(ss_wait);
+                }
+                Process::Kill(op);
+            }
+        }
+
+        if(!ss_waits.empty())
+        {
+            for(auto &ss_wait : ss_waits)
+            {
+                ss_wait->Wait();
+            }
+        }
+        else
+        {
+            break;
+        }
+    }
+    klog("shutdown: user processes closed\n");
+    klogbuffer_purge_uart();
+
     /* Disable logging to file */
     klogfile_close();
 
@@ -34,8 +71,11 @@ static void supervisor_graceful_close()
     if(!usb_israwsd)
     {
         int errno_ext4 = 0;
+        klog("shutdown: unmounting file system\n");
+        klogbuffer_purge_uart();
         gk_ext4_unmount(&errno_ext4);
         klog("shutdown: ext4 unmounted: %d\n", errno_ext4);
+        klogbuffer_purge_uart();
     }
 
     sd_unmount();

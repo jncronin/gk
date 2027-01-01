@@ -8,6 +8,8 @@
 #include "supervisor.h"
 #include "screen.h"
 
+bool is_parent_of(id_t child, id_t parent);
+
 int syscall_proccreate(const char *fname, const proccreate_t *proc_info, pid_t *pid, int *_errno)
 {
     ADDR_CHECK_BUFFER_R(fname, 1);
@@ -190,7 +192,7 @@ int syscall_waitpid(pid_t pid, int *retval, int options, int *_errno)
             *_errno = EFAULT;
             return -1;
         }
-        if(pproc.ppid != cp->id)
+        if(!is_parent_of(pid, cp->id))
         {
             klog("waitpid: request for a process (%d) which is not a child of the calling process (%d: %s)\n",
                 pid, cp->id, cp->name.c_str());
@@ -274,10 +276,12 @@ int syscall_setwindowtitle(const char *title, int *_errno)
         p->window_title = std::string(title);
         cg.unlock();
 
-        extern PProcess p_gksupervisor;
+        extern WPProcess p_gksupervisor;
         Event ev;
         ev.type = Event::event_type_t::CaptionChange;
-        p_gksupervisor->events.Push(ev);
+        auto pp_sup = p_gksupervisor.lock();
+        if(pp_sup)
+            pp_sup->events.Push(ev);
     }
 
     return 0;
@@ -285,14 +289,15 @@ int syscall_setwindowtitle(const char *title, int *_errno)
 
 bool is_parent_of(id_t child, id_t parent)
 {
-    auto p = ProcessList.Get(child);
-    if(!p.v)
-        return false;
-    if(parent == p.v->id)
-    {
+    if(child == parent)
         return true;
+    {
+        auto p = ProcessList.Get(child);
+        if(!p.ppid)
+            return false;
+        child = p.ppid;
     }
-    return is_parent_of(p.v->ppid, parent);
+    return is_parent_of(child, parent);
 }
 
 int syscall_getscreenmodeforprocess(pid_t pid, size_t *w, size_t *h, unsigned int *pf, int *refresh, int *_errno)

@@ -5,7 +5,7 @@
 #include "vmem.h"
 
 extern PMemBlock process_kernel_info_page;
-extern PProcess p_gksupervisor;
+extern WPProcess p_gksupervisor;
 
 int Process::HandleMouseMoveEvent(int dx, int dy)
 {
@@ -164,7 +164,10 @@ int Process::HandleInputEvent(unsigned int cm33_cmd)
             ev.type = (action == CM33_DK_MSG_RELEASE) ? Event::event_type_t::KeyUp :
                 Event::event_type_t::KeyDown;
             ev.key = sc;
-            p_gksupervisor->events.Push(ev);
+
+            auto pp_sup = p_gksupervisor.lock();
+            if(pp_sup)
+                pp_sup->events.Push(ev);
         }
 
         return 0;

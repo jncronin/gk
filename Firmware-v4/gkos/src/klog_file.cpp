@@ -3,6 +3,7 @@
 #include "klog_file.h"
 #include "osmutex.h"
 #include "syscalls_int.h"
+#include "klog_buffer.h"
 #include <fcntl.h>
 
 static void *klogfile_thread(void *);
@@ -119,10 +120,15 @@ int klogfile_close()
 
     while(auto klt = t_logfile.lock())
     {
+        klog("klogfile: waiting on thread to close\n");
+        klogbuffer_purge_uart();
         sched.ChangePriority(klt, klt->base_priority, GK_PRIORITY_VERYHIGH);
         klt.reset();
         Yield();
     }
+
+    klog("klogfile: closed\n");
+    klogbuffer_purge_uart();
 
     return 0;
 }

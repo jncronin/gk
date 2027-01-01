@@ -106,6 +106,7 @@ extern "C" uint64_t Exception_Handler(uint64_t esr, uint64_t far,
     uint64_t fp = regs->fp;
     int level = 1;
     klog("EXCEPTION: backtrace %3d: %16llx\n", 0, lr);
+    klogbuffer_purge_uart();
     while(true)
     {
         if(!vmem_vaddr_to_paddr_quick(fp) || !vmem_vaddr_to_paddr_quick(fp + 15))
@@ -113,6 +114,7 @@ extern "C" uint64_t Exception_Handler(uint64_t esr, uint64_t far,
         if(!vmem_vaddr_to_paddr_quick(*(uintptr_t *)(fp + 8)) || !vmem_vaddr_to_paddr_quick(*(uintptr_t *)(fp + 8) + 3))
             break;  // cannot read from lr
         klog("EXCEPTION: backtrace %3d: %16llx\n", level, *(uint64_t *)(fp + 8));
+        klogbuffer_purge_uart();
         auto new_fp = *(uint64_t *)fp;
         if(new_fp == fp) break;
         fp = new_fp;

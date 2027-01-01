@@ -103,6 +103,7 @@ int syscall_mmapv4(size_t len, void **retaddr, int is_sync,
 
                     auto scr = -(fd - GK_MMAP_FD_OVERLAY_FB1);
                     auto bb = screen_get_buf(1, scr);
+                    bb.is_shared = true;
 
                     map_direct = true;
                     map_direct_pmem = bb;
@@ -111,6 +112,11 @@ int syscall_mmapv4(size_t len, void **retaddr, int is_sync,
                     pmb = MemBlock::ZeroBackedReadWriteMemory((uintptr_t)*retaddr, len, true, is_exec != 0, 0,
                         is_sync ? MT_NORMAL_WT : MT_NORMAL);
                     pmb.pmem_is_shared = true;
+
+                    {
+                        CriticalGuard cg(p->owned_pages.sl);
+                        p->owned_pages.add(bb);
+                    }
                 }
                 else
                 {

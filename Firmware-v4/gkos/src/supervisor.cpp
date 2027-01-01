@@ -61,7 +61,7 @@ int supervisor_pwrbtn_release()
 
 int syscall_shutdown(int reboot, int *_errno)
 {
-    if(GetCurrentPProcessForCore() == p_gksupervisor)
+    if(GetCurrentPProcessForCore() == p_gksupervisor.lock())
     {
         do_reboot = reboot != 0;
         sem_pwrbtn.Signal();
@@ -164,9 +164,10 @@ int supervisor_update_userspace()
     kinfo->psys = psys.load();
     kinfo->cpu_usage = sched.CPUUsage();
 
-    extern PProcess p_gksupervisor;
-    if(p_gksupervisor)
-        p_gksupervisor->events.Push({ .type = Event::event_type_t::RefreshScreen });
+    extern WPProcess p_gksupervisor;
+    auto pp_sup = p_gksupervisor.lock();
+    if(pp_sup)
+        pp_sup->events.Push({ .type = Event::event_type_t::RefreshScreen });
 
     return 0;
 }

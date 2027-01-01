@@ -17,7 +17,7 @@
 #endif
 #define PAGE_SIZE 65536UL
 
-#define DEBUG_VTP  1
+#define DEBUG_VTP  0
 
 int vmem_map(uintptr_t vaddr, uintptr_t paddr, bool user, bool write, bool exec, uintptr_t ttbr0 = ~0ULL,
     uintptr_t ttbr1 = ~0ULL, uintptr_t *paddr_out = nullptr, unsigned int mt = MT_NORMAL);

@@ -211,6 +211,9 @@ class Process
         userspace_data_t userspace_data{};
         images_t imgs{};
 
+        /* A list of signals to signal on process destruction */
+        std::vector<std::shared_ptr<SimpleSignal>> dtor_signal;
+
         /* Owned userspace sync primitives */
         owned_sync_list<Mutex> owned_mutexes = owned_sync_list(MutexList);
         owned_sync_list<Condition> owned_conditions = owned_sync_list(ConditionList);

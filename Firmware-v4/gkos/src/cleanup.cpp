@@ -129,10 +129,10 @@ void *cleanup_thread(void *)
                             }
                         }
                     }
+                    klog("cleanup: proc %s cleanup complete\n", pproc->name.c_str());
+                    pproc = nullptr;
+                    ProcessList.Release(msg.id);
                 }
-                klog("cleanup: proc %s cleanup complete\n", pproc->name.c_str());
-                pproc = nullptr;
-                ProcessList.Release(msg.id);
             }
         }
     }

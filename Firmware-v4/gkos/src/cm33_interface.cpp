@@ -37,7 +37,7 @@
 static volatile cm33_data_kernel *dk = (volatile cm33_data_kernel *)0xfffffd0030060000;
 static SimpleSignal cm33_event;
 
-extern PProcess p_gksupervisor;
+extern WPProcess p_gksupervisor;
 
 /* Store current log buffer */
 static std::vector<char> cm33_log_buffer;
@@ -254,7 +254,8 @@ static void cm33_handle_message(uint32_t msg)
         case CM33_DK_MSG_LONGPRESS:
         case CM33_DK_MSG_REPEAT:
             {
-                auto p = (supervisor_is_active() && p_gksupervisor) ? p_gksupervisor : GetFocusProcess();
+                auto pp_sup = p_gksupervisor.lock();
+                auto p = (supervisor_is_active() && pp_sup) ? pp_sup : GetFocusProcess();
                 if(p)
                 {
                     p->HandleInputEvent(msg);
@@ -269,7 +270,8 @@ static void cm33_handle_message(uint32_t msg)
                 auto key = msg & CM33_DK_MSG_CONTENTS;
                 auto x = key & 1023U;
                 auto y = (key >> 10) & 1023U;
-                auto p = (supervisor_is_active_for_point(x, y) && p_gksupervisor) ? p_gksupervisor : GetFocusProcess();
+                auto pp_sup = p_gksupervisor.lock();
+                auto p = (supervisor_is_active_for_point(x, y) && pp_sup) ? pp_sup : GetFocusProcess();
                 if(p && p->keymap.touch_is_mouse)
                 {
                     p->HandleInputEvent(msg);
