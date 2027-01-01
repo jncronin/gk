@@ -41,6 +41,8 @@ extern char _sext4_data, _eext4_data;
 
 static bool unmounted = true;
 
+static unsigned int n_open_files = 0;
+
 static int sd_open(struct ext4_blockdev *bdev);
 static int sd_bread(struct ext4_blockdev *bdev, void *buf, uint64_t blk_id,
     uint32_t blk_cnt);
@@ -230,6 +232,7 @@ static int gk_ext4_open_int(const char *pathname, int flags, int mode, PFile *fd
 #if EXT4_DEBUG
             klog("ext4: opened %s\n", pathname);
 #endif
+            n_open_files++;
             return 0;
         }
         else
@@ -249,6 +252,7 @@ static int gk_ext4_open_int(const char *pathname, int flags, int mode, PFile *fd
 #if EXT4_DEBUG
                     klog("ext4: opened %s as directory\n", pathname);
 #endif
+                    n_open_files++;
                     return 0;
                 }
                 else
@@ -472,6 +476,7 @@ int gk_ext4_close(ext4_file &e4f, int *_errno)
     auto extret = ext4_fclose(&f);
     if(extret == EOK)
     {
+        n_open_files--;
         return 0;
     }
     else
@@ -590,6 +595,12 @@ int gk_ext4_link(const char *oldname, const char *newname, int *_errno)
         *_errno = extret;
         return -1;
     }
+}
+
+unsigned int gk_ext4_nopenfiles()
+{
+    MutexGuard mg(m_ext4);
+    return n_open_files;
 }
 
 int gk_ext4_symlink(const char *target, const char *path, int *_errno)

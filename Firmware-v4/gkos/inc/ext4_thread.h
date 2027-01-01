@@ -24,6 +24,7 @@ int gk_ext4_unlink(const char *pathname, int *_errno);
 int gk_ext4_unmount(int *_errno);
 int gk_ext4_link(const char *oldpath, const char *newpath, int *_errno);
 int gk_ext4_symlink(const char *target, const char *path, int *_errno);
+unsigned int gk_ext4_nopenfiles();
 
 class LwextFile : public File
 {
@@ -43,6 +44,7 @@ class LwextFile : public File
         size_t Flen(int *_errno);
 
         LwextFile();
+        ~LwextFile();
         ext4_file f;
         ext4_dir d;
 

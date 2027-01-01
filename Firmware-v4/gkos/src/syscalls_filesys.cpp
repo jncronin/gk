@@ -374,6 +374,8 @@ PFile OpenFile(const char *pathname, int flags, int mode, int *_errno)
     else
     {
         fd->path = act_name;
+        klog("ext4: open %s%s, %u open files\n", ((LwextFile *)fd.get())->is_dir ? "dir " : "",
+            fd->path.c_str(), gk_ext4_nopenfiles());
         return fd;
     }
 }
