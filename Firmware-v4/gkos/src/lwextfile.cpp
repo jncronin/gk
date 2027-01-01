@@ -83,12 +83,16 @@ int LwextFile::Ftruncate(off_t length, int *_errno)
 
 int LwextFile::Close(int *_errno)
 {
-    if((is_dir && !d.f.mp) || (!is_dir && !f.mp))
-    {
-        *_errno = EBADF;
-        return -1;
-    }
-    return gk_ext4_close(is_dir ? d.f : f, _errno);
+    // delayed close in destructor
+    return 0;
+}
+
+LwextFile::~LwextFile()
+{
+    int _errno;
+    gk_ext4_close(is_dir ? d.f : f, &_errno);
+    klog("ext4: close %s%s, %u open files\n", is_dir ? "dir " : "", path.c_str(),
+        gk_ext4_nopenfiles());
 }
 
 size_t LwextFile::Flen(int *_errno)
